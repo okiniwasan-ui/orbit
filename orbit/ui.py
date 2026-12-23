@@ -65,12 +65,12 @@ def card(parent):
 
 
 class Orbit(QMainWindow):
-    def __init__(self):
+    def __init__(self, settings=None):
         super().__init__()
         self.setWindowTitle("Orbit")
         self.setWindowIcon(QIcon(logo()))
         self.resize(1010, 710)
-        self.settings = QSettings("OrbitAndroid", "Orbit")
+        self.settings = settings if settings is not None else QSettings("OrbitAndroid", "Orbit")
         self.devices = []
         self.jobs = set()
         self.sessions = {}
