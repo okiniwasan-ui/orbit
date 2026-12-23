@@ -1,5 +1,7 @@
 """Pure parsers and command builders. Keep shell interpretation out of the desktop."""
+
 import os
+import ipaddress
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
@@ -39,7 +41,13 @@ def parse_devices(output):
     devices = []
     for line in output.splitlines():
         fields = line.split()
-        if len(fields) < 2 or fields[1] not in ("device", "offline", "unauthorized", "no", "recovery"):
+        if len(fields) < 2 or fields[1] not in (
+            "device",
+            "offline",
+            "unauthorized",
+            "no",
+            "recovery",
+        ):
             continue
         model = next((v[6:] for v in fields[2:] if v.startswith("model:")), fields[0])
         devices.append(Device(fields[0], fields[1], model.replace("_", " ")))
@@ -48,12 +56,32 @@ def parse_devices(output):
 
 def mirror_args(device, settings):
     args = [f"--serial={device.serial}", f"--window-title=Orbit · {device.model}"]
-    for key, flag in (("size", "max-size"), ("fps", "max-fps"),
-                      ("rate", "video-bit-rate"), ("codec", "video-codec")):
+    for key, flag in (
+        ("size", "max-size"),
+        ("fps", "max-fps"),
+        ("rate", "video-bit-rate"),
+        ("codec", "video-codec"),
+    ):
         if value := settings.get(key):
             args.append(f"--{flag}={value}")
-    for key, flag in (("mute", "no-audio"), ("top", "always-on-top"),
-                      ("screen", "turn-screen-off"), ("private", "no-clipboard-autosync")):
+    for key, flag in (
+        ("mute", "no-audio"),
+        ("top", "always-on-top"),
+        ("screen", "turn-screen-off"),
+        ("private", "no-clipboard-autosync"),
+    ):
         if settings.get(key):
             args.append("--" + flag)
     return args
+
+
+def endpoint(host, port):
+    addr = ipaddress.IPv4Address(host.strip())
+    if not any(
+        addr in ipaddress.ip_network(net)
+        for net in ("192.168.0.0/16", "172.16.0.0/12", "10.0.0.0/8")
+    ):
+        raise ValueError("Enter a private Wi-Fi IPv4 address.")
+    if not port.isascii() or not port.isdigit() or not 1 <= int(port) <= 65535:
+        raise ValueError("Enter a port from 1 to 65535.")
+    return f"{addr}:{int(port)}"

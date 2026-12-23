@@ -18,6 +18,12 @@ A desktop companion for Android, built with Qt and powered by [scrcpy](https://g
 
 If the tools are outside your `PATH`, set `ORBIT_ADB` and `ORBIT_SCRCPY` to their executable paths. Audio requires Android 11+. Start with H.264 if a codec fails. Close the mirror window to finish a session, or use **Sessions** in Orbit.
 
+## Wireless and profiles
+
+Use **Wireless** on Android 11+ on a trusted private IPv4 network. Enter the pairing port and code shown in Developer options, then the main connection port. The optional retry setting reconnects to the last successful saved address every 30 seconds while disconnected. Uncheck it to forget the endpoint. ADB stores its own trusted device pairings; remove the computer in Android settings to revoke access.
+
+Click **Save device profile** to remember stream options for the selected ADB serial. USB and wireless identifiers can differ.
+
 ## Privacy
 
 ADB authorization gives a computer extensive access. Use only your own trusted computer and devices, turn off debugging when finished, and disable clipboard auto-sync when handling private content. Some Android apps intentionally prevent capture. Orbit respects those restrictions.
