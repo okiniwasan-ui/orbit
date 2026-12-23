@@ -24,6 +24,7 @@ from PyQt6.QtWidgets import (
 from . import __version__
 from .core import binary, parse_devices, mirror_args, endpoint
 from .style import THEME, Phone, button, label, logo
+from .storage import Storage
 
 
 class Choice(QComboBox):
@@ -122,6 +123,7 @@ class Orbit(QMainWindow):
         self.retry_at = 0
         self.connecting = False
         self.add_page("Wireless", self.wireless)
+        self.storage = Storage(self)
         self.sidebar.addStretch()
         self.running = button("Sessions  ·  0", self.show_sessions)
         self.sidebar.addWidget(self.running)
@@ -153,6 +155,8 @@ class Orbit(QMainWindow):
             tab.setChecked(page == name)
         self.stack.setCurrentIndex(self.nav[name][0])
         self.heading.setText(name)
+        if name == "Files" and self.device and self.device.ready:
+            self.storage.reload(self.device)
 
     def needs_device(self, text, action, primary=False):
         btn = button(
@@ -503,6 +507,10 @@ class Orbit(QMainWindow):
             if d
             else "Enable USB debugging and connect a data cable. Your phone will appear here."
         )
+        if previous != d:
+            self.storage.reset()
+            if d and d.ready and self.heading.text() == "Files":
+                self.storage.reload(d)
 
     def launch(self, device, title, args, on_end=None):
         if not self.tools["scrcpy"]:

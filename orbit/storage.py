@@ -1,0 +1,288 @@
+"""User-initiated transfers in Android shared storage and local capture."""
+
+import os
+import shlex
+import tempfile
+from datetime import datetime
+from pathlib import Path, PurePosixPath
+
+from PyQt6.QtCore import QStandardPaths, Qt, QUrl
+from PyQt6.QtGui import QDesktopServices, QImage
+from PyQt6.QtWidgets import QFileDialog, QListWidget, QListWidgetItem, QMessageBox, QProgressBar
+
+from .core import mirror_args
+from .style import label, button
+
+ROOT = PurePosixPath("/sdcard")
+DATA = Qt.ItemDataRole.UserRole
+
+
+def listing_command(folder):
+    # No interpolation of unquoted names. Android's shell supports printf and globs.
+    if not folder.is_relative_to(ROOT) or ".." in folder.parts:
+        raise ValueError("Not a shared storage directory")
+    return (
+        "cd "
+        + shlex.quote(str(folder))
+        + r""" && for f in * .[!.]* ..?*; do [ -e "$f" ] || continue; [ -L "$f" ] && continue; if [ -d "$f" ]; then printf 'd%s\000' "$f"; elif [ -f "$f" ]; then printf 'f%s\000' "$f"; fi; done"""
+    )
+
+
+def parse_listing(data):
+    rows = []
+    for entry in data.decode(errors="replace").split("\0"):
+        name = entry[1:]
+        if (
+            name
+            and entry[0] in "df"
+            and name not in (".", "..")
+            and "/" not in name
+            and "\\" not in name
+        ):
+            rows.append((entry[0] == "d", name))
+    return sorted(rows, key=lambda pair: (not pair[0], pair[1].casefold()))
+
+
+class DropList(QListWidget):
+    def dragEnterEvent(self, event):
+        if (
+            event.mimeData().hasUrls()
+            and len(event.mimeData().urls()) == 1
+            and event.mimeData().urls()[0].isLocalFile()
+        ):
+            event.acceptProposedAction()
+
+    dragMoveEvent = dragEnterEvent
+
+    def dropEvent(self, event):
+        if event.mimeData().hasUrls():
+            self.on_file(event.mimeData().urls()[0].toLocalFile())
+            event.acceptProposedAction()
+
+
+class Storage:
+    def __init__(self, window):
+        self.w = window
+        self.generation = 0
+        self.w.add_page("Files", self.files)
+        self.w.add_page("Capture", self.captures)
+        self.reset()
+
+    def files(self, layout):
+        from .ui import row
+
+        self.breadcrumb = label("", "subtitle", True)
+        row(
+            layout,
+            self.w.needs_device("Up", self.up),
+            self.breadcrumb,
+            None,
+            self.w.needs_device("Reload", self.reload),
+        )
+        self.items = DropList()
+        self.items.on_file = lambda file: self.upload(self.w.device, file)
+        self.items.setAcceptDrops(True)
+        self.items.itemDoubleClicked.connect(self.open_item)
+        layout.addWidget(self.items, 1)
+        self.transfer = QProgressBar()
+        self.transfer.setRange(0, 0)
+        self.transfer.setFixedHeight(5)
+        self.transfer.hide()
+        layout.addWidget(self.transfer)
+        row(
+            layout,
+            label("Open folders with a double-click or drop a file here.", "caption", True),
+            None,
+            self.w.needs_device("Download", self.download),
+            self.w.needs_device("Upload file", self.upload, True),
+        )
+
+    def reset(self):
+        self.generation += 1
+        self.path = ROOT
+        self.loaded = False
+        self.breadcrumb.setText(str(ROOT))
+        self.items.clear()
+
+    def up(self, d):
+        if self.path != ROOT:
+            self.path = self.path.parent
+        self.reload(d)
+
+    def open_item(self, item):
+        folder, name = item.data(DATA)
+        if folder:
+            self.path /= name
+            self.reload(self.w.device)
+        else:
+            self.download(self.w.device)
+
+    def reload(self, device):
+        self.generation += 1
+        token = self.generation
+        self.items.clear()
+        self.loaded = False
+        self.breadcrumb.setText(str(self.path))
+
+        def display(ok, out, err):
+            if token != self.generation:
+                return
+            if not ok:
+                self.w.say(err or "This directory cannot be read.", True)
+                return
+            self.loaded = True
+            for directory, name in parse_listing(out):
+                item = QListWidgetItem(("▸   " if directory else "     ") + name)
+                item.setData(DATA, (directory, name))
+                self.items.addItem(item)
+            self.w.say(f"{self.items.count()} entries in shared storage")
+
+        self.w.job("adb", ["-s", device.serial, "shell", "-T", listing_command(self.path)], display)
+
+    def send(self, d, args, done):
+        self.transfer.show()
+
+        def completed(ok, out, err):
+            self.transfer.hide()
+            done(ok, err or out.decode(errors="replace"))
+
+        self.w.say(f"Transferring · {d.model}")
+        self.w.job("adb", ["-s", d.serial, *args], completed, 3600000)
+
+    def upload(self, d, file=None):
+        if not d or not self.loaded or not self.transfer.isHidden():
+            self.w.say("Wait for a device and folder, or the current transfer to finish.", True)
+            return
+        token = self.generation
+        file = file or QFileDialog.getOpenFileName(self.w, "Upload a file")[0]
+        if not file or token != self.generation or not Path(file).is_file():
+            return
+        name = Path(file).name
+        for i in range(self.items.count()):
+            if self.items.item(i).data(DATA)[1] == name:
+                self.w.say("An entry with that name exists. Rename the local file first.", True)
+                return
+        destination = str(self.path / name)
+        if (
+            QMessageBox.question(
+                self.w,
+                "Upload",
+                f"Send {name} to {d.model} at {self.path}? A same-name file will be replaced.",
+            )
+            != QMessageBox.StandardButton.Yes
+        ):
+            return
+        if token != self.generation:
+            return
+
+        def done(ok, message):
+            if ok and token == self.generation:
+                self.reload(d)
+            self.w.say(f"Uploaded {name}" if ok else message, not ok)
+
+        self.send(d, ["push", file, destination], done)
+
+    def download(self, d):
+        item = self.items.currentItem()
+        if not self.transfer.isHidden() or not item or item.data(DATA)[0]:
+            self.w.say("Select a file and wait for any active transfer to finish.", True)
+            return
+        name = item.data(DATA)[1]
+        source = str(self.path / name)
+        target = QFileDialog.getSaveFileName(self.w, "Download file", name.replace(":", "_"))[0]
+        if not target or d != self.w.device:
+            return
+        try:
+            fd, tmp = tempfile.mkstemp(prefix=".orbit-", dir=Path(target).parent)
+            os.close(fd)
+        except OSError as exc:
+            self.w.say(exc, True)
+            return
+
+        def done(ok, message):
+            try:
+                if ok:
+                    os.replace(tmp, target)
+                    self.w.say("Downloaded " + name)
+                else:
+                    Path(tmp).unlink(missing_ok=True)
+                    self.w.say(message, True)
+            except OSError as exc:
+                self.w.say(exc, True)
+
+        self.send(d, ["pull", source, tmp], done)
+
+    def captures(self, layout):
+        from .ui import card, row
+
+        default = QStandardPaths.writableLocation(
+            QStandardPaths.StandardLocation.MoviesLocation
+        ) or str(Path.home())
+        self.folder = Path(self.w.settings.value("captures", str(Path(default) / "Orbit")))
+        box = card(layout)
+        box.addWidget(label("Save from your phone", "subtitle"))
+        box.addWidget(
+            label(
+                "Screenshots use the main display. Record opens a new mirror with your stream settings. Close its window to finalize the MKV file.",
+                "caption",
+                True,
+            )
+        )
+        row(
+            box,
+            self.w.needs_device("Screenshot", self.shot),
+            self.w.needs_device("Record screen", self.record, True),
+            None,
+        )
+        box = card(layout)
+        box.addWidget(label("Capture folder", "subtitle"))
+        self.location = label(str(self.folder), "caption", True)
+        box.addWidget(self.location)
+        row(
+            box,
+            button("Change folder", self.choose_folder),
+            button("Show in file manager", self.open_folder),
+            None,
+        )
+        layout.addStretch()
+
+    def choose_folder(self):
+        path = QFileDialog.getExistingDirectory(self.w, "Capture folder", str(self.folder))
+        if path:
+            self.folder = Path(path)
+            self.location.setText(path)
+            self.w.settings.setValue("captures", path)
+
+    def ensure_folder(self):
+        try:
+            self.folder.mkdir(parents=True, exist_ok=True)
+            return True
+        except OSError as exc:
+            self.w.say(exc, True)
+            return False
+
+    def open_folder(self):
+        if self.ensure_folder():
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.folder)))
+
+    def output(self, suffix):
+        return self.folder / (datetime.now().strftime("Orbit-%Y%m%d-%H%M%S-%f") + suffix)
+
+    def shot(self, d):
+        if not self.ensure_folder():
+            return
+        path = self.output(".png")
+
+        def done(ok, out, err):
+            image = QImage.fromData(out, "PNG")
+            if ok and not image.isNull() and image.save(str(path), "PNG"):
+                self.w.say(f"Saved {path.name}")
+            else:
+                self.w.say(err or "Could not save the screenshot.", True)
+
+        self.w.job("adb", ["-s", d.serial, "exec-out", "screencap", "-p"], done)
+
+    def record(self, d):
+        if self.ensure_folder():
+            path = self.output(".mkv")
+            self.w.launch(d, "Recording", mirror_args(d, self.w.options()) + [f"--record={path}"])

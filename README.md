@@ -24,6 +24,10 @@ Use **Wireless** on Android 11+ on a trusted private IPv4 network. Enter the pai
 
 Click **Save device profile** to remember stream options for the selected ADB serial. USB and wireless identifiers can differ.
 
+## Files and capture
+
+Use **Files** to browse shared storage, drop one file into the current folder, or download a selected file. Android may restrict some directories. Uploads copy APKs as files. Check the phone and destination before confirming. **Capture** saves PNG screenshots and MKV recordings to the chosen local folder. Close the scrcpy window normally to finalize a recording.
+
 ## Privacy
 
 ADB authorization gives a computer extensive access. Use only your own trusted computer and devices, turn off debugging when finished, and disable clipboard auto-sync when handling private content. Some Android apps intentionally prevent capture. Orbit respects those restrictions.

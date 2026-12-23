@@ -1,5 +1,9 @@
 # Release history
 
+## 0.3.0
+
+Shared-storage browser, single-file upload and download, drag and drop, PNG screenshots and MKV screen recording. Use the scrcpy window close button to finalize recordings.
+
 ## 0.2.0
 
 Android 11+ wireless pairing and connection, optional retry for a saved private IPv4 address, and stream profiles per ADB identifier. The pairing code stays out of command arguments and settings. Physical Wi-Fi testing pending.
