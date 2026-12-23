@@ -1,7 +1,9 @@
 """Launch Android apps in independent scrcpy virtual displays."""
 
 import json
+import os
 import re
+import shlex
 import sys
 from pathlib import Path
 
@@ -29,14 +31,32 @@ def app_args(package):
     return ["--new-display=1024x768", "--flex-display", "--keep-active", "--start-app=" + package]
 
 
-def shortcut(serial, package, platform):
+def shortcut(serial, package, platform, launcher=None):
     # Write only literal, allowlisted tokens. Never include arbitrary app labels.
     if not re.fullmatch(r"[A-Za-z0-9.:_-]+", serial):
         raise ValueError("This device identifier cannot be used in a desktop shortcut.")
     flags = ["--serial=" + serial, *app_args(package), "--no-audio", "--no-clipboard-autosync"]
-    command = "scrcpy " + " ".join(flags)
+    program = "scrcpy"
+    if launcher:
+        if any(c in launcher for c in "\r\n\0"):
+            raise ValueError("Invalid path for an Orbit shortcut.")
+        flags = ["--launch-app", serial, package]
+        if platform == "win32":
+            if '"' in launcher:
+                raise ValueError("Invalid Windows shortcut path.")
+            program = '"' + launcher.replace("%", "%%") + '"'
+        elif platform == "darwin":
+            program = shlex.quote(launcher)
+        else:
+            # Escape shell-reserved characters, then Desktop Entry string escapes.
+            program = (
+                '"'
+                + re.sub(r'([\\`"$])', r"\\\1", launcher).replace("\\", "\\\\").replace("%", "%%")
+                + '"'
+            )
+    command = program + " " + " ".join(flags)
     if platform == "win32":
-        return ".cmd", "@echo off\r\n" + command + "\r\n"
+        return ".cmd", "@echo off\r\nsetlocal DisableDelayedExpansion\r\n" + command + "\r\n"
     if platform == "darwin":
         return (
             ".command",
@@ -80,7 +100,7 @@ class Apps:
         )
         layout.addWidget(
             label(
-                "Runs on your phone in a separate display. Some apps limit secondary displays. Shortcuts use the selected device and need scrcpy on PATH.",
+                "Runs on your phone in a separate display. Some apps limit secondary displays. Shortcuts use the selected device.",
                 "caption",
                 True,
             )
@@ -158,7 +178,14 @@ class Apps:
     def save(self, d):
         if package := self.selected():
             try:
-                ext, body = shortcut(d.serial, package, sys.platform)
+                launcher = None
+                if getattr(sys, "frozen", False):
+                    launcher = (
+                        os.environ.get("APPIMAGE", sys.executable)
+                        if sys.platform == "linux"
+                        else sys.executable
+                    )
+                ext, body = shortcut(d.serial, package, sys.platform, launcher)
                 desktop = QStandardPaths.writableLocation(
                     QStandardPaths.StandardLocation.DesktopLocation
                 )

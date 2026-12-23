@@ -12,4 +12,13 @@ Orbit is distributed under [GPL-3.0-only](LICENSE). Source and build scripts for
 
 Orbit loads the included Qt libraries dynamically. You may replace or rebuild them under the applicable licenses. Platform-specific system libraries remain under their original licenses.
 
-[scrcpy](https://github.com/Genymobile/scrcpy), [Android platform-tools](https://developer.android.com/tools/releases/platform-tools) and [FFmpeg](https://ffmpeg.org/) are installed separately. Orbit is independent of the maintainers of those projects.
+## Included tools
+
+Desktop packages contain independent executables. Orbit calls them as child processes. The Python wheel does not contain these binaries.
+
+- **scrcpy 5.2** by Romain Vimont and contributors, Apache-2.0. Orbit ships the scrcpy executable, matching Android server, Android Debug Bridge (ADB), and supporting libraries and icons from the [official desktop distributions](https://github.com/Genymobile/scrcpy/releases/tag/v5.2). See `tools/LICENSE` or `tools/LICENSE.txt`, the [scrcpy source](https://github.com/Genymobile/scrcpy/tree/v5.2), [release build scripts](https://github.com/Genymobile/scrcpy/tree/v5.2/release) and [ADB source](https://android.googlesource.com/platform/packages/modules/adb/). Android Debug Bridge is part of the Android Open Source Project. The scrcpy builds use [SDL](https://github.com/libsdl-org/SDL), [libusb](https://github.com/libusb/libusb) and [FFmpeg](https://ffmpeg.org/).
+- **FFmpeg 8.1.4** for replay, LGPL-2.1-or-later. See `tools/FFmpeg-LGPL-2.1.txt`, the [exact source](https://github.com/FFmpeg/FFmpeg/tree/b591b1fc0f69af869a2462963b96ef8aeeb456b6) and [compilation options](tools/vendor.py). No source modifications. Network protocols are disabled. This build is for local video remuxing.
+- **AppImage** includes the [Type 2 runtime](https://github.com/AppImage/type2-runtime/tree/fedfad51acc2860b2916a1eef32ba4a500ff31ef); see `licenses/AppImage.txt` in the image.
+- **Windows installer** uses [Inno Setup](https://jrsoftware.org/isinfo.php) by Jordan Russell and Martijn Laan.
+
+Orbit is independent of the maintainers of these projects.

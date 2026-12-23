@@ -26,7 +26,15 @@ from PyQt6.QtWidgets import (
 
 from . import __version__
 from .apps import Apps
-from .core import binary, endpoint, mirror_args, parse_devices, saved_mapping
+from .core import (
+    binary,
+    bundled_tool,
+    endpoint,
+    external_environment,
+    mirror_args,
+    parse_devices,
+    saved_mapping,
+)
 from .replay import Replay
 from .storage import Storage
 from .style import THEME, Phone, button, label, logo
@@ -204,7 +212,9 @@ class Orbit(QMainWindow):
             )
         box.addWidget(
             label(
-                "Install scrcpy 5.2 and Android platform-tools. FFmpeg is optional for Replay. Choose only trusted executables.",
+                "All tools are ready. Use Locate only if you want a different version."
+                if all(self.tools.values())
+                else "Locate any missing tools or reinstall the desktop package. FFmpeg is only needed for Replay.",
                 "caption",
                 True,
             )
@@ -232,7 +242,11 @@ class Orbit(QMainWindow):
         self.paths[key].setText(
             f"{key}    ·    "
             + (
-                self.fontMetrics().elidedText(path, Qt.TextElideMode.ElideMiddle, 355)
+                (
+                    "Included with Orbit"
+                    if path == bundled_tool(key)
+                    else self.fontMetrics().elidedText(path, Qt.TextElideMode.ElideMiddle, 355)
+                )
                 if path
                 else "Missing from PATH"
             )
@@ -501,12 +515,9 @@ class Orbit(QMainWindow):
 
     def new_process(self):
         proc = QProcess(self)
-        env = QProcessEnvironment.systemEnvironment()
-        if self.tools["adb"]:
-            env.insert("ADB", self.tools["adb"])
-        if getattr(sys, "frozen", False) and sys.platform.startswith("linux"):
-            # Don't shadow system libraries with PyInstaller's private copies.
-            env.insert("LD_LIBRARY_PATH", env.value("LD_LIBRARY_PATH_ORIG", ""))
+        env = QProcessEnvironment()
+        for key, value in external_environment(self.tools).items():
+            env.insert(key, value)
         proc.setProcessEnvironment(env)
         return proc
 

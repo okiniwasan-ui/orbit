@@ -23,3 +23,14 @@ class AppTests(unittest.TestCase):
         for device, pkg in (("a b", "org.demo"), ("phone", "org.app\nextra"), ("x", "-option")):
             with self.assertRaises(ValueError):
                 shortcut(device, pkg, "linux")
+
+    def test_packaged_shortcuts(self):
+        for system, path in [
+            ("linux", "/opt/Orbit client/Orbit"),
+            ("win32", r"C:\Orbit app\Orbit.exe"),
+            ("darwin", "/Applications/Orbit.app/Contents/MacOS/Orbit"),
+        ]:
+            _, body = shortcut("192.168.1.10:44368", "org.demo", system, path)
+            self.assertIn(path, body)
+            self.assertIn("--launch-app 192.168.1.10:44368 org.demo", body)
+            self.assertNotIn("scrcpy ", body)

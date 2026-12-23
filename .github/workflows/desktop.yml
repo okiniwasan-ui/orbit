@@ -10,19 +10,51 @@ on:
         type: choice
         required: true
         default: all
-        options: [all, ubuntu-24.04, windows-2025, macos-26, macos-26-intel]
+        options: [all, ubuntu-22.04, windows-2025, macos-26, macos-26-intel]
+      draft:
+        description: Attach all tested packages to a draft release for this version
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
+concurrency:
+  group: orbit-${{ github.ref }}-${{ inputs.target || 'all' }}
+  cancel-in-progress: true
+
 jobs:
+  windows-media:
+    if: ${{ !inputs.target || inputs.target == 'all' || inputs.target == 'windows-2025' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update
+      - run: sudo apt-get install -y gcc-mingw-w64-x86-64
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: FFmpeg/FFmpeg
+          ref: b591b1fc0f69af869a2462963b96ef8aeeb456b6
+          path: build/vendor/ffmpeg-8.1.4
+          persist-credentials: false
+      - run: python3 tools/vendor.py --windows
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: replay-windows
+          path: dist/media/
+          retention-days: 2
   desktop:
+    needs: windows-media
+    if: ${{ !cancelled() && (needs.windows-media.result == 'success' || needs.windows-media.result == 'skipped') }}
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON((inputs.target && inputs.target != 'all') && format('["{0}"]', inputs.target) || '["ubuntu-24.04","windows-2025","macos-26-intel"]') }}
+        os: ${{ fromJSON((inputs.target && inputs.target != 'all') && format('["{0}"]', inputs.target) || '["ubuntu-22.04","windows-2025","macos-26-intel"]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 18
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -33,13 +65,30 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-xinerama0 libxcb-render-util0
+          sudo apt-get install -y libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-xinerama0 libxcb-render-util0 rpm desktop-file-utils squashfs-tools zstd
+      - if: runner.os == 'Windows'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: replay-windows
+          path: dist/media
+      - if: runner.os != 'Windows'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: FFmpeg/FFmpeg
+          ref: b591b1fc0f69af869a2462963b96ef8aeeb456b6
+          path: build/vendor/ffmpeg-8.1.4
+          persist-credentials: false
+      - if: runner.os != 'Windows'
+        run: python tools/vendor.py
       - run: python -m pip install -r tools/build-requirements.txt imageio-ffmpeg==0.8.2 .
       - run: python -m unittest discover -s tests -v
         env:
           QT_QPA_PLATFORM: offscreen
           ORBIT_TEST_MEDIA: "1"
+          ORBIT_REPLAY_TEST_BINARY: ${{ github.workspace }}/dist/media/ffmpeg${{ runner.os == 'Windows' && '.exe' || '' }}
       - run: python tools/package.py
+      - if: runner.os == 'Linux'
+        run: python -m pip wheel --no-deps . -w dist/packages
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: orbit-${{ runner.os }}-${{ runner.arch }}
@@ -47,3 +96,22 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
+  draft:
+    if: github.event_name == 'workflow_dispatch' && inputs.draft && inputs.target == 'all' && github.ref == 'refs/heads/main'
+    needs: desktop
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: orbit-*
+          merge-multiple: true
+          path: dist/packages
+      - name: Check assets and stage an unpublished release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python tools/draft.py

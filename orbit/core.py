@@ -4,6 +4,7 @@ import ipaddress
 import json
 import os
 import shutil
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -19,10 +20,24 @@ def saved_mapping(settings, key, value_type):
     return {k: v for k, v in raw.items() if isinstance(v, value_type)}
 
 
+def bundled_tool(name):
+    """Desktop packages keep scrcpy, its matching server, ADB and FFmpeg together."""
+    if not getattr(sys, "frozen", False):
+        return None
+    base = Path(sys.executable).resolve().parent
+    if sys.platform == "darwin" and base.name == "MacOS":
+        base = base.parent / "Resources"
+    folder = base / "tools"
+    path = folder / (name + ".exe" if os.name == "nt" else name)
+    return str(path) if path.is_file() and os.access(path, os.X_OK) else None
+
+
 def binary(name, preferred=""):
     configured = preferred or os.environ.get("ORBIT_" + name.upper())
-    if configured:
-        return shutil.which(configured)
+    if configured and (resolved := shutil.which(configured)):
+        return resolved
+    if included := bundled_tool(name):
+        return included
     # Desktop launchers don't always inherit the interactive shell's PATH.
     paths = [p for p in os.get_exec_path() if p and os.path.isabs(p)]
     paths.append(str(Path.home() / ".local/bin"))
@@ -34,6 +49,18 @@ def binary(name, preferred=""):
             for folder in ("Android/Sdk", "Library/Android/sdk", "AppData/Local/Android/Sdk")
         )
     return shutil.which(name, path=os.pathsep.join(paths))
+
+
+def external_environment(tools):
+    """Pass the same platform tools to scrcpy that Orbit uses for device selection."""
+    env = os.environ.copy()
+    if tools.get("adb"):
+        env["ADB"] = tools["adb"]
+    if tools.get("scrcpy") and tools["scrcpy"] == bundled_tool("scrcpy"):
+        env["SCRCPY_SERVER_PATH"] = str(Path(tools["scrcpy"]).with_name("scrcpy-server"))
+    if getattr(sys, "frozen", False) and sys.platform.startswith("linux"):
+        env["LD_LIBRARY_PATH"] = env.get("LD_LIBRARY_PATH_ORIG", "")
+    return env
 
 
 @dataclass(frozen=True)

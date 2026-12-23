@@ -1,9 +1,33 @@
+import os
+import sys
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
-from orbit.core import Device, endpoint, mirror_args, parse_devices
+from orbit.core import Device, binary, endpoint, external_environment, mirror_args, parse_devices
 
 
 class CoreTests(unittest.TestCase):
+    def test_bundled_tools_without_path(self):
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(sys, "frozen", True, create=True),
+            patch.object(sys, "executable", str(Path(folder) / "Orbit")),
+            patch.dict(os.environ, {"PATH": "", "ORBIT_ADB": "", "ORBIT_SCRCPY": ""}),
+        ):
+            tools = Path(folder).resolve() / "tools"
+            tools.mkdir()
+            for name in ("adb", "scrcpy"):
+                file = tools / (name + ".exe" if os.name == "nt" else name)
+                file.touch()
+                file.chmod(0o755)
+                self.assertEqual(binary(name), str(file))
+                self.assertEqual(binary(name, "/missing/previous-choice"), str(file))
+            env = external_environment({key: binary(key) for key in ("adb", "scrcpy")})
+            self.assertEqual(env["ADB"], binary("adb"))
+            self.assertEqual(env["SCRCPY_SERVER_PATH"], str(tools / "scrcpy-server"))
+
     def test_endpoint(self):
         self.assertEqual(endpoint("192.168.0.22", "12345"), "192.168.0.22:12345")
         for host, port in [

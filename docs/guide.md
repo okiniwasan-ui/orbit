@@ -1,25 +1,42 @@
 # Orbit guide
 
+## Desktop downloads
+
+Use the [download table](../README.md#download-orbit) to choose **one** package for your system. The desktop builds include the phone tools and the Python/Qt runtime. The Windows installer runs per user, creates a Start menu entry and can be removed from Installed apps. Linux DEB, RPM and Arch packages install under `/opt/orbit` and add an application menu entry. Your package manager handles any required desktop libraries.
+
+If the desktop opens an archive viewer, use **Open With → Software Install** or choose the AppImage. If FUSE is unavailable, extract the portable tarball and launch the `Orbit` executable inside the folder. Keep the supporting files together. The downloads target 64-bit Intel/AMD Linux desktops with glibc 2.35 or newer. They do not target musl, ARM Linux or older glibc releases.
+
+Optional command-line installation from your download folder:
+
+| Linux family | Command |
+| --- | --- |
+| Debian / Ubuntu | `sudo apt install ./orbit-android_1.1.0_amd64.deb` |
+| Fedora | `sudo dnf install ./orbit-android-1.1.0-1.x86_64.rpm` |
+| openSUSE Tumbleweed | `sudo zypper install ./orbit-android-1.1.0-1.x86_64.rpm` |
+| Arch Linux | `sudo pacman -U ./orbit-android-1.1.0-1-x86_64.pkg.tar.zst` |
+
+Only install packages you trust. Compare downloads to the [release checksums](https://github.com/okiniwasan-ui/orbit/releases/latest/download/SHA256SUMS).
+
 ## Python installation
 
-Use Python 3.10+ in a virtual environment. From the folder with the [downloaded wheel](https://github.com/okiniwasan-ui/orbit/releases/latest), run:
+The Python wheel and source checkout require **separate** [scrcpy 5.2](https://github.com/Genymobile/scrcpy/releases), [Android platform-tools](https://developer.android.com/tools/releases/platform-tools) and, for Replay, [FFmpeg](https://ffmpeg.org/download.html). Use Python 3.10+ in a virtual environment. From the folder with the [downloaded wheel](https://github.com/okiniwasan-ui/orbit/releases/latest), run:
 
 ```sh
 python -m venv .venv
 source .venv/bin/activate  # PowerShell: .venv\Scripts\Activate.ps1
-python -m pip install orbit_android-1.0.0-py3-none-any.whl
+python -m pip install orbit_android-1.1.0-py3-none-any.whl
 python -m orbit
 ```
 
 For a source checkout, use `python -m pip install .` in the repository root in place of the wheel install. The `orbit` command is also installed in the virtual environment. The desktop archives run without a Python installation.
 
-## Tools
+## Tools for manual installations
 
 - **Linux:** Download the official Linux release of scrcpy, extract the entire directory and use **Setup → Locate scrcpy**. A distribution package may be older. On Ubuntu, `sudo apt install adb ffmpeg` supplies the other two tools. The desktop package uses the system GLib libraries for compatibility with your file manager. If Qt reports a missing xcb plugin, install `libxcb-cursor0`, `libxkbcommon-x11-0` and the dependencies listed in the [build workflow](../.github/workflows/desktop.yml).
 - **Windows:** Extract the complete official scrcpy zip. Select `scrcpy.exe` and `adb.exe` from the same folder if present. Otherwise use Google's platform-tools for ADB. Some phones require an OEM USB driver.
 - **macOS:** With Homebrew, `brew install scrcpy ffmpeg` and `brew install --cask android-platform-tools` provide the tools. Orbit also checks `/opt/homebrew/bin` and `/usr/local/bin`.
 
-Selected paths override the `ORBIT_ADB`, `ORBIT_SCRCPY` and `ORBIT_FFMPEG` environment variables, followed by automatic detection. **Use defaults** removes the manual choices. Only point Orbit to executables you trust. Changes apply to new processes. Launching from a desktop icon may provide a different `PATH` than launching from a shell.
+Selected paths override the `ORBIT_ADB`, `ORBIT_SCRCPY` and `ORBIT_FFMPEG` environment variables. Orbit then uses the included tools if present, followed by automatic detection. **Setup → Use defaults** removes the manual choices. Only point Orbit to executables you trust. Changes apply to new processes. Launching from a desktop icon may provide a different `PATH` than launching from a shell.
 
 ## Connection problems
 
@@ -65,8 +82,11 @@ From a clean checkout and virtual environment:
 python -m pip install -r tools/build-requirements.txt imageio-ffmpeg==0.8.2 .
 python -m unittest discover -s tests -v
 ORBIT_TEST_MEDIA=1 python -m unittest discover -s tests -v
+python tools/vendor.py
 python tools/package.py
 ```
+
+`tools/vendor.py` builds a local FFmpeg CLI using a C toolchain and Make. On Windows, use the workflow's cross-build on Linux (`python3 tools/vendor.py --windows` with MinGW-w64), transfer `dist/media` and package with Inno Setup 6. Linux requires `dpkg-deb`, RPM, desktop-file-utils, zstd and squashfs-tools. The [workflow](../.github/workflows/desktop.yml) specifies the complete build environment. The tool archives are fetched at build time and checked against pinned digests. The AppImage runtime is a rolling upstream release; review the upstream version and refresh its digest and license together if it changes.
 
 In PowerShell, set `$env:ORBIT_TEST_MEDIA='1'` before running tests. The media test generates a 156-second synthetic video at accelerated speed, exercises the native pipe, wraps the segment buffer, exports a two-minute clip, decodes a frame and verifies cleanup. It uses the test-only `imageio-ffmpeg` package. The normal suite uses isolated preferences and simulated devices. Packaging freezes a desktop app, renders every page offscreen in the packaged executable and archives the result under `dist/packages`. Build once per target OS.
 

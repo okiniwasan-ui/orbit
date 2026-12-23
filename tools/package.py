@@ -9,6 +9,8 @@ import sysconfig
 from importlib import metadata
 from pathlib import Path
 
+from vendor import bundle_tools
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from orbit import __version__
@@ -21,12 +23,66 @@ def use_system_glib(bundle):
             path.unlink()
 
 
+def create_icon():
+    from PyQt6.QtWidgets import QApplication
+
+    from orbit.style import logo
+
+    os.environ["QT_QPA_PLATFORM"] = "offscreen"
+    app = QApplication([])
+    icon = ROOT / "build/orbit.png"
+    icon.parent.mkdir(parents=True, exist_ok=True)
+    if not logo().save(str(icon)):
+        raise RuntimeError("Failed to render the Orbit logo")
+    if os.name == "nt":
+        from PIL import Image
+
+        Image.open(icon).save(icon.with_suffix(".ico"))
+    app.quit()
+    return icon
+
+
+def windows_installer():
+    compiler = Path(os.environ["ProgramFiles(x86)"]) / "Inno Setup 6/ISCC.exe"
+    iscc = shutil.which("iscc") or str(compiler)
+    subprocess.run(
+        [iscc, "/Qp", "tools/orbit.iss"],
+        env={**os.environ, "ORBIT_VERSION": __version__},
+        check=True,
+    )
+    exe = next((ROOT / "dist/packages").glob("*.exe"))
+    # Run only in the disposable Windows build runner.
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        dest = ROOT / "build" / "Test installation"
+        subprocess.run(
+            [str(exe), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", f"/DIR={dest}"],
+            check=True,
+            timeout=150,
+        )
+        subprocess.run([str(dest / "Orbit.exe"), "--smoke-test"], check=True, timeout=90)
+
+
+def macos_image(bundle):
+    subprocess.run(["codesign", "--force", "--deep", "--sign", "-", str(bundle)], check=True)
+    stage = ROOT / "build" / "disk-image"
+    if stage.exists():
+        shutil.rmtree(stage)
+    stage.mkdir()
+    shutil.copytree(bundle, stage / "Orbit.app", symlinks=True)
+    (stage / "Applications").symlink_to("/Applications", target_is_directory=True)
+    dest = ROOT / f"dist/packages/Orbit-{__version__}-macOS-{platform.machine()}.dmg"
+    subprocess.run(
+        ["hdiutil", "create", "-format", "UDZO", "-volname", "Orbit", "-srcfolder", stage, dest],
+        check=True,
+    )
+    subprocess.run(["hdiutil", "verify", dest], check=True)
+
+
 def build():
     os.chdir(ROOT)
     system = platform.system()
-    arch = platform.machine().lower().replace("amd64", "x86_64")
-    stem = f"Orbit-{__version__}-{system.lower()}-{arch}"
     dist = ROOT / "dist"
+    icon = create_icon()
     args = [
         sys.executable,
         "-m",
@@ -45,17 +101,15 @@ def build():
         "io.github.okiniwasan-ui.orbit",
         "tools/desktop.py",
     ]
+    if system == "Windows":
+        args[3:3] = ["--icon", str(icon.with_suffix(".ico"))]
     subprocess.run(args, check=True)
     bundle = dist / ("Orbit.app" if system == "Darwin" else "Orbit")
     if system == "Linux":
         use_system_glib(bundle)
     exe = bundle / {"Windows": "Orbit.exe", "Darwin": "Contents/MacOS/Orbit"}.get(system, "Orbit")
-    subprocess.run([str(exe), "--smoke-test"], check=True, cwd=dist, timeout=45)
-    folder = dist / "staging" / stem
-    if folder.exists():
-        shutil.rmtree(folder)
-    folder.mkdir(parents=True)
-    shutil.copytree(bundle, folder / bundle.name, symlinks=True)
+    folder = bundle / "Contents/Resources" if system == "Darwin" else bundle
+    bundle_tools(folder / "tools")
     for doc in ("README.md", "LICENSE", "THIRD_PARTY.md", "CHANGELOG.md"):
         shutil.copyfile(ROOT / doc, folder / doc)
     shutil.copytree(ROOT / "docs", folder / "docs")
@@ -85,13 +139,20 @@ def build():
     )
     dest = dist / "packages"
     dest.mkdir(exist_ok=True)
-    filename = shutil.make_archive(
-        str(dest / stem),
-        "zip" if system == "Windows" else "gztar",
-        root_dir=folder.parent,
-        base_dir=stem,
-    )
-    print(filename)
+    for file in dest.iterdir():
+        if file.is_file() and file.name.startswith(("Orbit-", "orbit-android")):
+            file.unlink()
+    if system == "Darwin":
+        macos_image(bundle)
+    subprocess.run([str(exe), "--smoke-test"], check=True, cwd=dist, timeout=60)
+    if system == "Linux":
+        from linux import package_linux
+
+        package_linux(bundle, icon)
+    if system == "Windows":
+        windows_installer()
+    for file in sorted(dest.iterdir()):
+        print(file.name, file.stat().st_size)
 
 
 if __name__ == "__main__":

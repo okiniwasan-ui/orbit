@@ -2,24 +2,35 @@
 
 [Download Orbit](https://github.com/okiniwasan-ui/orbit/releases/latest) · [Troubleshooting](docs/guide.md) · [Release history](CHANGELOG.md) · [Build status](https://github.com/okiniwasan-ui/orbit/actions/workflows/desktop.yml)
 
-Mirror an Android phone, open its apps in separate windows, pin interactive controls to your desktop, or save the last minute of a demo. Orbit is an independent Qt desktop app powered by [scrcpy](https://github.com/Genymobile/scrcpy). It runs locally without accounts, telemetry or a cloud service.
+Mirror your Android phone, open apps in desktop windows, pin live controls and save the last minute of a demo. Orbit runs locally without accounts or telemetry.
+
+## Download Orbit
+
+**Pick one file.** Each desktop download includes [scrcpy](https://github.com/Genymobile/scrcpy), ADB, FFmpeg, Python and Qt. No terminal setup or separate tool downloads.
+
+<!-- downloads -->
+| Your computer | Direct download | How to open |
+| --- | --- | --- |
+| **Windows 10/11** · x64 | [Download .exe](https://github.com/okiniwasan-ui/orbit/releases/latest/download/Orbit-1.1.0-Windows-x64.exe) | Open the installer and click **Install**. Orbit opens automatically. |
+| **Ubuntu, Debian, Mint, Pop!_OS, Zorin, elementary, Kali** | [Download .deb](https://github.com/okiniwasan-ui/orbit/releases/latest/download/orbit-android_1.1.0_amd64.deb) | Open in your software installer and select **Install**. |
+| **Fedora, openSUSE Tumbleweed, Nobara, RHEL 10 and compatible distributions** | [Download .rpm](https://github.com/okiniwasan-ui/orbit/releases/latest/download/orbit-android-1.1.0-1.x86_64.rpm) | Open in your software installer and select **Install**. |
+| **Arch, EndeavourOS, Manjaro, Garuda, CachyOS** | [Download .pkg.tar.zst](https://github.com/okiniwasan-ui/orbit/releases/latest/download/orbit-android-1.1.0-1-x86_64.pkg.tar.zst) | Open with a local package installer such as Pamac. |
+| **SteamOS, immutable desktops, other Linux** | [Download .AppImage](https://github.com/okiniwasan-ui/orbit/releases/latest/download/Orbit-1.1.0-x86_64.AppImage) | In Properties → Permissions, allow execution, then double-click. |
+| **Portable Linux** · no FUSE needed | [Download .tar.gz](https://github.com/okiniwasan-ui/orbit/releases/latest/download/Orbit-1.1.0-linux-x86_64.tar.gz) | Extract the folder and open **Orbit** inside it. |
+| **macOS** · Intel | [Download .dmg](https://github.com/okiniwasan-ui/orbit/releases/latest/download/Orbit-1.1.0-macOS-x86_64.dmg) | Open the disk image and drag Orbit into Applications. |
+
+Linux downloads target **x86-64 desktops with glibc 2.35+** (Ubuntu 22.04+, Debian 12+). If you don't have a graphical package installer, choose the AppImage. The Linux packages add Orbit to your application menu.
+<!-- downloads -->
+
+Windows and macOS packages lack publisher signing and notarization. Your OS may show a warning or block launch. For Apple silicon or a manual installation, see the [Python guide](docs/guide.md#python-installation). [Verify downloads](https://github.com/okiniwasan-ui/orbit/releases/latest/download/SHA256SUMS).
+
+## Connect your phone
+
+1. In Android **Settings → About phone**, tap **Build number** seven times if Developer options are hidden. Turn on **USB debugging** in Developer options.
+2. Connect a USB data cable, unlock your phone and approve only your own computer. Some devices need an OEM driver or USB permission.
+3. Open Orbit, select your device and click **Start mirroring**.
 
 ![Orbit connected to an Android 14 emulator, showing mirror controls and stream presets](docs/mirror.png)
-
-## Start in three steps
-
-1. Install [scrcpy 5.2](https://github.com/Genymobile/scrcpy/releases) and [Android platform-tools](https://developer.android.com/tools/releases/platform-tools) (ADB). Install [FFmpeg](https://ffmpeg.org/download.html) if you want instant replay. Orbit's downloads do **not** bundle these tools.
-2. Extract the [desktop archive](https://github.com/okiniwasan-ui/orbit/releases/latest) for your OS. Keep all the files together. In Orbit, open **Setup** and locate any tool marked missing.
-3. Enable USB debugging in Android Developer options. Use a data cable, unlock your phone, and approve only your own computer. Pick the device in **Mirror** and click **Start mirroring**. Close the mirror window to finish.
-
-| Platform | Archive | Start |
-| --- | --- | --- |
-| Linux x86-64 | `linux-x86_64.tar.gz` | Run `./Orbit/Orbit` inside the extracted directory. Built on Ubuntu 24.04. |
-| Windows x64 | `windows-x86_64.zip` | Open `Orbit\Orbit.exe`. |
-| macOS Intel | `darwin-x86_64.tar.gz` | Open `Orbit.app`. |
-| macOS Apple silicon | Python wheel | Use [Python installation](docs/guide.md#python-installation) with native Python and Qt. |
-
-The desktop packages include Python and Qt. Windows and macOS builds have no publisher certificate or notarization; your OS may block them. The [Python installation](docs/guide.md#python-installation) also works on systems with compatible Qt wheels. See the release page for checksums and actual builds available.
 
 ## Mirroring
 
@@ -35,7 +46,7 @@ Click **Save device profile** to remember stream options for the selected ADB se
 
 ## Android apps on the desktop
 
-Open **Apps**, search by name and double-click a row. Orbit requests a resizable virtual display from scrcpy. Some manufacturers and Android apps restrict this. Save favorites per device or export a desktop shortcut. The shortcut launches scrcpy directly, with audio and clipboard auto-sync disabled. It requires `scrcpy` on `PATH` and the same connected ADB serial. Some Linux desktops require “Allow Launching” on new shortcuts.
+Open **Apps**, search by name and double-click a row. Orbit requests a resizable virtual display from scrcpy. Some manufacturers and Android apps restrict this. Save favorites per device or export a desktop shortcut. Shortcuts use the same ADB serial with audio and clipboard auto-sync disabled. Keep portable copies in the same location, or recreate the shortcuts after moving the app. Some Linux desktops require “Allow Launching” on new shortcuts.
 
 ## Files and capture
 
@@ -49,7 +60,7 @@ In **Widgets**, get a preview, drag over a region, then choose **Pin live widget
 
 ## Instant replay
 
-Install [FFmpeg](https://ffmpeg.org/download.html) on `PATH` or set `ORBIT_FFMPEG` and restart. In **Replay**, start a dedicated mirror. Choose a 30, 60 or 120 second target and press **Save recent clip** to copy the latest complete segments to the capture folder. Short sessions will yield shorter clips. Screen activity and keyframes affect the exact length and end time. Sound is off. FFmpeg remuxes H.264 without re-encoding it.
+In **Replay**, start a dedicated mirror. Choose a 30, 60 or 120 second target and press **Save recent clip** to copy the latest complete segments to the capture folder. Short sessions will yield shorter clips. Screen activity and keyframes affect the exact length and end time. Sound is off. FFmpeg remuxes H.264 without re-encoding it.
 
 Replay uses a private temporary directory and reuses 68 segment names, targeting two seconds each. This rolling window is independent of the clip length selector. Stopping the session removes unsaved segments on normal exit; a crash may leave `orbit-replay-*` files in your OS temp folder. Avoid mirroring sensitive content.
 

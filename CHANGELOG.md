@@ -1,5 +1,9 @@
 # Release history
 
+## 1.1.0
+
+The desktop downloads now include scrcpy 5.2, its matching Android server, ADB and a small FFmpeg build for replay. Orbit discovers them automatically. Windows gets a per-user EXE installer with a Start menu entry, Intel Macs get a DMG, and Linux users can choose DEB, RPM, Arch, AppImage or a portable tarball. New desktop shortcuts can use Orbit's included tools. The Python wheel still uses external tools.
+
 ## 1.0.0
 
 Orbit's first desktop release brings the five previews together. It adds stream presets, optional gamepad forwarding, view-only mirrors, a local tool picker and keyboard shortcuts. New profiles disable clipboard auto-sync by default. Orbit reduces device checks while minimized and clears unfinished downloads on normal shutdown.

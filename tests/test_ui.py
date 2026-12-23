@@ -146,7 +146,9 @@ class DesktopTests(unittest.TestCase):
         w = self.window
         self.connect(b"demo device")
         r = w.replay
-        w.tools["ffmpeg"] = imageio_ffmpeg.get_ffmpeg_exe()
+        w.tools["ffmpeg"] = (
+            os.environ.get("ORBIT_REPLAY_TEST_BINARY") or imageio_ffmpeg.get_ffmpeg_exe()
+        )
         w.storage.folder = Path(self.config.name)
         r.duration.setCurrentIndex(2)
 
@@ -156,7 +158,7 @@ class DesktopTests(unittest.TestCase):
             )
             return subprocess.Popen(
                 [
-                    w.tools["ffmpeg"],
+                    imageio_ffmpeg.get_ffmpeg_exe(),
                     "-v",
                     "error",
                     "-y",
