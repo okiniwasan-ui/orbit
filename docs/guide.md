@@ -15,7 +15,7 @@ For a source checkout, use `python -m pip install .` in the repository root in p
 
 ## Tools
 
-- **Linux:** Download the official Linux release of scrcpy, extract the entire directory and use **Setup → Locate scrcpy**. A distribution package may be older. On Ubuntu, `sudo apt install adb ffmpeg` supplies the other two tools. If Qt reports a missing xcb plugin, install `libxcb-cursor0`, `libxkbcommon-x11-0` and the dependencies listed in the [build workflow](../.github/workflows/desktop.yml).
+- **Linux:** Download the official Linux release of scrcpy, extract the entire directory and use **Setup → Locate scrcpy**. A distribution package may be older. On Ubuntu, `sudo apt install adb ffmpeg` supplies the other two tools. The desktop package uses the system GLib libraries for compatibility with your file manager. If Qt reports a missing xcb plugin, install `libxcb-cursor0`, `libxkbcommon-x11-0` and the dependencies listed in the [build workflow](../.github/workflows/desktop.yml).
 - **Windows:** Extract the complete official scrcpy zip. Select `scrcpy.exe` and `adb.exe` from the same folder if present. Otherwise use Google's platform-tools for ADB. Some phones require an OEM USB driver.
 - **macOS:** With Homebrew, `brew install scrcpy ffmpeg` and `brew install --cask android-platform-tools` provide the tools. Orbit also checks `/opt/homebrew/bin` and `/usr/local/bin`.
 

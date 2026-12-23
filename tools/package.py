@@ -14,6 +14,13 @@ sys.path.insert(0, str(ROOT))
 from orbit import __version__
 
 
+def use_system_glib(bundle):
+    """Keep GIO and the desktop's dynamically loaded GVfs modules ABI-compatible."""
+    for library in ("glib", "gobject", "gmodule", "gthread", "gio"):
+        for path in (bundle / "_internal").glob(f"lib{library}-2.0.so*"):
+            path.unlink()
+
+
 def build():
     os.chdir(ROOT)
     system = platform.system()
@@ -40,6 +47,8 @@ def build():
     ]
     subprocess.run(args, check=True)
     bundle = dist / ("Orbit.app" if system == "Darwin" else "Orbit")
+    if system == "Linux":
+        use_system_glib(bundle)
     exe = bundle / {"Windows": "Orbit.exe", "Darwin": "Contents/MacOS/Orbit"}.get(system, "Orbit")
     subprocess.run([str(exe), "--smoke-test"], check=True, cwd=dist, timeout=45)
     folder = dist / "staging" / stem
