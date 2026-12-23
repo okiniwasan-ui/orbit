@@ -16,7 +16,8 @@ Mirror an Android phone, open its apps in separate windows, pin interactive cont
 | --- | --- | --- |
 | Linux x86-64 | `linux-x86_64.tar.gz` | Run `./Orbit/Orbit` inside the extracted directory. Built on Ubuntu 24.04. |
 | Windows x64 | `windows-x86_64.zip` | Open `Orbit\Orbit.exe`. |
-| macOS Apple silicon | `darwin-arm64.tar.gz` | Open `Orbit.app`. |
+| macOS Intel | `darwin-x86_64.tar.gz` | Open `Orbit.app`. |
+| macOS Apple silicon | Python wheel | Use [Python installation](docs/guide.md#python-installation) with native Python and Qt. |
 
 The desktop packages include Python and Qt. Windows and macOS builds have no publisher certificate or notarization; your OS may block them. The [Python installation](docs/guide.md#python-installation) also works on systems with compatible Qt wheels. See the release page for checksums and actual builds available.
 
