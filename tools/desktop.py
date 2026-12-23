@@ -6,6 +6,7 @@ import tempfile
 from pathlib import Path
 
 from PyQt6.QtCore import QSettings
+
 from orbit.ui import Orbit, application, main
 
 

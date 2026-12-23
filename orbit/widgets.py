@@ -4,10 +4,10 @@ import re
 
 from PyQt6.QtCore import QRect, Qt
 from PyQt6.QtGui import QPixmap
-from PyQt6.QtWidgets import QLabel, QRubberBand, QHBoxLayout, QVBoxLayout
+from PyQt6.QtWidgets import QHBoxLayout, QLabel, QRubberBand, QVBoxLayout
 
-from .style import label
 from .core import mirror_args
+from .style import label
 
 
 def crop_spec(x, y, width, height, rotated):
@@ -138,7 +138,10 @@ class Widgets:
         if rect:
             try:
                 self.spec = crop_spec(*rect, self.rotated)
-                self.details.setText(f"{rect[2]} × {rect[3]} pixels selected")
+                w, h = self.spec.split(":")[:2]
+                if self.rotated:
+                    w, h = h, w
+                self.details.setText(f"{w} × {h} pixels selected")
             except ValueError as exc:
                 self.details.setText(str(exc))
 

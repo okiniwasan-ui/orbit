@@ -1,0 +1,75 @@
+# Orbit guide
+
+## Python installation
+
+Use Python 3.10+ in a virtual environment. From the folder with the [downloaded wheel](https://github.com/okiniwasan-ui/orbit/releases/latest), run:
+
+```sh
+python -m venv .venv
+source .venv/bin/activate  # PowerShell: .venv\Scripts\Activate.ps1
+python -m pip install orbit_android-1.0.0-py3-none-any.whl
+python -m orbit
+```
+
+For a source checkout, use `python -m pip install .` in the repository root in place of the wheel install. The `orbit` command is also installed in the virtual environment. The desktop archives run without a Python installation.
+
+## Tools
+
+- **Linux:** Download the official Linux release of scrcpy, extract the entire directory and use **Setup → Locate scrcpy**. A distribution package may be older. On Ubuntu, `sudo apt install adb ffmpeg` supplies the other two tools. If Qt reports a missing xcb plugin, install `libxcb-cursor0`, `libxkbcommon-x11-0` and the dependencies listed in the [build workflow](../.github/workflows/desktop.yml).
+- **Windows:** Extract the complete official scrcpy zip. Select `scrcpy.exe` and `adb.exe` from the same folder if present. Otherwise use Google's platform-tools for ADB. Some phones require an OEM USB driver.
+- **macOS:** With Homebrew, `brew install scrcpy ffmpeg` and `brew install --cask android-platform-tools` provide the tools. Orbit also checks `/opt/homebrew/bin` and `/usr/local/bin`.
+
+Selected paths override the `ORBIT_ADB`, `ORBIT_SCRCPY` and `ORBIT_FFMPEG` environment variables, followed by automatic detection. **Use defaults** removes the manual choices. Only point Orbit to executables you trust. Changes apply to new processes. Launching from a desktop icon may provide a different `PATH` than launching from a shell.
+
+## Connection problems
+
+| Symptom | Check |
+| --- | --- |
+| No phone | Verify `adb devices -l`. Use a data cable and enable USB debugging. On Linux, check USB permissions and udev rules. On Windows, verify the driver. |
+| Unauthorized | Unlock the phone and verify the prompt before accepting. If it never appears, revoke USB debugging authorizations in Developer options and reconnect. This revokes other computers too. |
+| Offline | Disconnect and reconnect the phone. Ensure Orbit and scrcpy use the same ADB installation. |
+| Wireless pairing fails | Android 11+: enable Wireless debugging, tap **Pair device with pairing code**, use the private IPv4 address, pairing port and six-digit code. Keep this dialog open during pairing. Both devices must be on the same trusted network. |
+| Paired but disconnected | Use the connection port from the **main** Wireless debugging screen. Android can change it when the network changes. Orbit retries one saved address; it does not scan the network. Some guest networks isolate clients. |
+| Wrong profile | Device profiles use the ADB identifier. USB, Wi-Fi and new Wi-Fi ports can have different identifiers for the same phone. Check the device and serial on Mirror. |
+| Black or stalled video | Start with H.264 at 1024, 30 fps and 2M. Protected screens can be blank. Check `scrcpy --version` and `scrcpy --list-encoders`. |
+| No audio | Audio requires Android 11+. Unlock Android 11 before connecting. Widgets and instant replay explicitly disable audio. |
+| Missing app or failed launch | The **Apps** page lists launchable apps reported by `scrcpy --list-apps`. Some devices restrict secondary displays, and some apps cannot run in a virtual display. Turn off view-only mode for app launches. |
+| Replay waiting | Use modern FFmpeg with Matroska, H.264 and the segment muxer. Animate the phone screen and wait for complete keyframes. Rotation or encoder resets can disrupt recordings. Avoid rotating during a clip. |
+| Widget region moved | Get a fresh preview after rotating or switching apps. The crop follows the phone's screen coordinates. Each pinned window uses another encoder session. |
+| Transfer fails | Check free space and folder permissions. Only single files in accessible shared storage are supported. Pick a new name to avoid collisions. |
+
+## Keyboard shortcuts
+
+| Focus | Keys | Action |
+| --- | --- | --- |
+| Orbit | Ctrl+1 through Ctrl+8 | Switch pages in sidebar order |
+| Orbit | Ctrl+M | Start a mirror |
+| Orbit | Ctrl+R | Refresh devices |
+| Orbit | Ctrl+J | Show sessions |
+| Orbit | Ctrl+Shift+P | End sessions started in Orbit and clear the preview |
+| scrcpy | Alt+F / Alt+H / Alt+B | Fullscreen / Android Home / Back |
+
+Use Command for Orbit shortcuts on macOS. Orbit shortcuts are local to the dashboard. See [scrcpy controls](https://github.com/Genymobile/scrcpy/blob/master/doc/shortcuts.md) for other mirror shortcuts.
+
+## Local data
+
+Orbit uses Qt's native settings store under `OrbitAndroid/Orbit`. This stores selected tool paths, the last device ID, saved profiles and favorites, the capture folder and an optional wireless endpoint. Pairing codes go to ADB over standard input and are not saved in these preferences. Unchecking the retry box forgets the saved endpoint. ADB manages its own trust records independently.
+
+Screenshots, recordings and exported clips remain in your chosen folder, normally `Videos/Orbit` or `Movies/Orbit`. Delete them with your file manager. A desktop shortcut contains the device identifier and package. Replay keeps temporary, silent video segments under `orbit-replay-*` until you stop; if Orbit crashes, remove leftover directories after closing all sessions. A cropped window can show unrelated content if the phone changes screens. Turning the physical display off does not lock the device.
+
+## Development
+
+From a clean checkout and virtual environment:
+
+```sh
+python -m pip install -r tools/build-requirements.txt imageio-ffmpeg==0.8.2 .
+python -m unittest discover -s tests -v
+ORBIT_TEST_MEDIA=1 python -m unittest discover -s tests -v
+python tools/package.py
+```
+
+In PowerShell, set `$env:ORBIT_TEST_MEDIA='1'` before running tests. The media test generates a 156-second synthetic video at accelerated speed, exercises the native pipe, wraps the segment buffer, exports a two-minute clip, decodes a frame and verifies cleanup. It uses the test-only `imageio-ffmpeg` package. The normal suite uses isolated preferences and simulated devices. Packaging freezes a desktop app, renders every page offscreen in the packaged executable and archives the result under `dist/packages`. Build once per target OS.
+
+For end-to-end testing, use a disposable emulator or an authorized test device. Verify that a mirror starts and closes, a small text file survives upload and download, PNG and MKV captures open, a supported app starts in a resizable display, a pinned stopwatch responds to clicks, and a replay saves and clears correctly. Use physical hardware to verify Wi-Fi pairing, controller compatibility, USB permissions and manufacturer-specific restrictions.
+
+Report issues with the OS, Android version, Orbit version, `scrcpy --version` and steps to reproduce. Remove private file paths, serials, network addresses, pairing codes and private screens from attachments.

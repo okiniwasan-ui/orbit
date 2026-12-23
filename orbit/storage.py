@@ -11,7 +11,7 @@ from PyQt6.QtGui import QDesktopServices, QImage
 from PyQt6.QtWidgets import QFileDialog, QListWidget, QListWidgetItem, QMessageBox, QProgressBar
 
 from .core import mirror_args
-from .style import label, button
+from .style import button, label
 
 ROOT = PurePosixPath("/sdcard")
 DATA = Qt.ItemDataRole.UserRole
@@ -63,6 +63,7 @@ class DropList(QListWidget):
 class Storage:
     def __init__(self, window):
         self.w = window
+        self.partial = None
         self.generation = 0
         self.w.add_page("Files", self.files)
         self.w.add_page("Capture", self.captures)
@@ -195,6 +196,7 @@ class Storage:
         try:
             fd, tmp = tempfile.mkstemp(prefix=".orbit-", dir=Path(target).parent)
             os.close(fd)
+            self.partial = Path(tmp)
         except OSError as exc:
             self.w.say(exc, True)
             return
@@ -203,14 +205,24 @@ class Storage:
             try:
                 if ok:
                     os.replace(tmp, target)
+                    self.partial = None
                     self.w.say("Downloaded " + name)
                 else:
-                    Path(tmp).unlink(missing_ok=True)
+                    self.clear_partial()
                     self.w.say(message, True)
             except OSError as exc:
+                self.clear_partial()
                 self.w.say(exc, True)
 
         self.send(d, ["pull", source, tmp], done)
+
+    def clear_partial(self):
+        if self.partial:
+            try:
+                self.partial.unlink(missing_ok=True)
+                self.partial = None
+            except OSError as exc:
+                self.w.say(f"Could not remove unfinished transfer: {exc}", True)
 
     def captures(self, layout):
         from .ui import card, row

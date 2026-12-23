@@ -1,20 +1,38 @@
 """Pure parsers and command builders. Keep shell interpretation out of the desktop."""
 
-import os
 import ipaddress
+import json
+import os
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
 
-def binary(name):
-    configured = os.environ.get("ORBIT_" + name.upper())
+def saved_mapping(settings, key, value_type):
+    """Treat obsolete or corrupt preferences as an empty profile."""
+    try:
+        raw = json.loads(settings.value(key, "{}"))
+    except (ValueError, TypeError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    return {k: v for k, v in raw.items() if isinstance(v, value_type)}
+
+
+def binary(name, preferred=""):
+    configured = preferred or os.environ.get("ORBIT_" + name.upper())
     if configured:
         return shutil.which(configured)
     # Desktop launchers don't always inherit the interactive shell's PATH.
-    paths = [os.environ.get("PATH", ""), str(Path.home() / ".local/bin")]
+    paths = [p for p in os.get_exec_path() if p and os.path.isabs(p)]
+    paths.append(str(Path.home() / ".local/bin"))
     if os.name != "nt":
         paths.extend(("/opt/homebrew/bin", "/usr/local/bin"))
+    if name == "adb":
+        paths.extend(
+            str(Path.home() / folder / "platform-tools")
+            for folder in ("Android/Sdk", "Library/Android/sdk", "AppData/Local/Android/Sdk")
+        )
     return shutil.which(name, path=os.pathsep.join(paths))
 
 
@@ -69,7 +87,11 @@ def mirror_args(device, settings):
         ("top", "always-on-top"),
         ("screen", "turn-screen-off"),
         ("private", "no-clipboard-autosync"),
+        ("pad", "gamepad=uhid"),
+        ("readonly", "no-control"),
     ):
+        if settings.get("readonly") and key in ("pad", "screen", "private"):
+            continue
         if settings.get(key):
             args.append("--" + flag)
     return args

@@ -1,6 +1,7 @@
 import unittest
 from pathlib import PurePosixPath
-from orbit.storage import listing_command, parse_listing, ROOT
+
+from orbit.storage import ROOT, listing_command, parse_listing
 
 
 class StorageTests(unittest.TestCase):

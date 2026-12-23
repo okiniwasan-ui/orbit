@@ -1,19 +1,22 @@
-import sys
 import json
-import time
+import os
 import re
+import sys
+import time
+from pathlib import Path
 
 from PyQt6.QtCore import QProcess, QProcessEnvironment, QSettings, Qt, QTimer
-from PyQt6.QtGui import QIcon, QPainter, QColor, QPen
+from PyQt6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPen, QShortcut
 from PyQt6.QtWidgets import (
     QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
+    QFileDialog,
     QFrame,
     QGridLayout,
-    QLineEdit,
     QHBoxLayout,
+    QLineEdit,
     QMainWindow,
     QMessageBox,
     QStackedWidget,
@@ -22,12 +25,12 @@ from PyQt6.QtWidgets import (
 )
 
 from . import __version__
-from .core import binary, parse_devices, mirror_args, endpoint
-from .style import THEME, Phone, button, label, logo
-from .storage import Storage
 from .apps import Apps
-from .widgets import Widgets
+from .core import binary, endpoint, mirror_args, parse_devices, saved_mapping
 from .replay import Replay
+from .storage import Storage
+from .style import THEME, Phone, button, label, logo
+from .widgets import Widgets
 
 
 class Choice(QComboBox):
@@ -77,7 +80,9 @@ class Orbit(QMainWindow):
         self.scanning = self.closing = False
         self.actions = []
         self.nav = {}
-        self.tools = {k: binary(k) for k in ("adb", "scrcpy", "ffmpeg")}
+        self.tools = {
+            k: binary(k, self.settings.value("tools/" + k, "")) for k in ("adb", "scrcpy", "ffmpeg")
+        }
         self.device = None
         self.last = self.settings.value("last", "")
         self.frame = QWidget()
@@ -121,7 +126,7 @@ class Orbit(QMainWindow):
         self.status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         body.addWidget(self.status)
         self.mirror_page()
-        self.profiles = json.loads(self.settings.value("profiles", "{}"))
+        self.profiles = saved_mapping(self.settings, "profiles", dict)
         self.profile_row.addWidget(self.needs_device("Save device profile", self.save_profile))
         self.retry_at = 0
         self.connecting = False
@@ -138,6 +143,17 @@ class Orbit(QMainWindow):
         self.sidebar.addWidget(label("    Orbit   /   v" + __version__, "caption"))
         self.go("Mirror")
         self.select()
+        for keys, callback in [
+            ("Ctrl+R", self.refresh),
+            ("Ctrl+M", self.actions[0].click),
+            ("Ctrl+Shift+P", self.stop_all),
+            ("Ctrl+J", self.show_sessions),
+        ]:
+            QShortcut(QKeySequence(keys), self, activated=callback)
+        for index, name in enumerate(self.nav, 1):
+            QShortcut(
+                QKeySequence(f"Ctrl+{index}"), self, activated=lambda page=name: self.go(page)
+            )
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh)
         self.timer.start(3000)
@@ -175,14 +191,21 @@ class Orbit(QMainWindow):
 
     def setup(self, layout):
         box = card(layout)
-        box.addWidget(label("Local tools", "subtitle"))
-        for key, path in self.tools.items():
-            name = "ffmpeg (Replay only)" if key == "ffmpeg" else key
-            box.addWidget(label(f"{name}    ·    {path or 'Missing from PATH'}", "caption", True))
+        row(box, label("Local tools", "subtitle"), None, button("Use defaults", self.reset_tools))
+        self.paths = {}
+        for key in self.tools:
+            self.paths[key] = label("", "caption")
+            self.show_path(key)
+            row(
+                box,
+                self.paths[key],
+                None,
+                button("Locate " + key, lambda tool=key: self.pick_tool(tool)),
+            )
         box.addWidget(
             label(
-                "Install scrcpy 5.2 and Android platform-tools, then restart Orbit. You can also set ORBIT_ADB and ORBIT_SCRCPY to executable paths.",
-                "",
+                "Install scrcpy 5.2 and Android platform-tools. FFmpeg is optional for Replay. Choose only trusted executables.",
+                "caption",
                 True,
             )
         )
@@ -197,12 +220,52 @@ class Orbit(QMainWindow):
             steps.addWidget(label(text, "", True))
         steps.addWidget(
             label(
-                "Shortcuts in the mirror: Alt + F  Fullscreen    ·    Alt + H  Home    ·    Alt + B  Back",
+                "Orbit: Ctrl + M  Mirror    ·    Ctrl + J  Sessions    ·    Ctrl + Shift + P  Stop all\nMirror: Alt + F  Fullscreen    ·    Alt + H  Home    ·    Alt + B  Back",
                 "caption",
                 True,
             )
         )
         layout.addStretch()
+
+    def show_path(self, key):
+        path = self.tools[key]
+        self.paths[key].setText(
+            f"{key}    ·    "
+            + (
+                self.fontMetrics().elidedText(path, Qt.TextElideMode.ElideMiddle, 355)
+                if path
+                else "Missing from PATH"
+            )
+        )
+        self.paths[key].setToolTip(path or "")
+
+    def pick_tool(self, key):
+        path = QFileDialog.getOpenFileName(
+            self, "Locate " + key, self.tools[key] or str(Path.home())
+        )[0]
+        if not path:
+            return
+        if (
+            not os.access(path, os.X_OK)
+            or not Path(path).is_file()
+            or (os.name == "nt" and Path(path).suffix.lower() != ".exe")
+        ):
+            self.say("Choose an executable file.", True)
+            return
+        self.settings.setValue("tools/" + key, path)
+        self.tools[key] = path
+        self.show_path(key)
+        self.say(f"Updated {key} for new sessions.")
+        if key == "adb":
+            self.refresh()
+
+    def reset_tools(self):
+        self.settings.remove("tools")
+        for key in self.tools:
+            self.tools[key] = binary(key)
+            self.show_path(key)
+        self.refresh()
+        self.say("Restored automatic tool detection.")
 
     def mirror_page(self):
         def build(layout):
@@ -223,7 +286,15 @@ class Orbit(QMainWindow):
                 None,
             )
             prefs = card(layout)
-            prefs.addWidget(label("Stream settings", "subtitle"))
+            row(
+                prefs,
+                label("Stream settings", "subtitle"),
+                None,
+                *[
+                    button(name, lambda n=name: self.preset(n))
+                    for name in ("Low bandwidth", "Balanced", "High quality")
+                ],
+            )
             grid = QGridLayout()
             grid.setHorizontalSpacing(16)
             grid.setVerticalSpacing(9)
@@ -251,14 +322,32 @@ class Orbit(QMainWindow):
                     ("top", "Always on top"),
                     ("screen", "Turn phone screen off"),
                     ("private", "Disable clipboard auto-sync"),
+                    ("pad", "Forward gamepad (UHID)"),
+                    ("readonly", "View-only mirror"),
                 ]
             ):
                 self.controls[key] = QCheckBox(title)
                 toggles.addWidget(self.controls[key], i // 2, i % 2)
+            self.controls["private"].setChecked(True)
+            self.controls["readonly"].toggled.connect(self.view_only)
             self.profile_row = row(prefs, label("Changes apply to new sessions.", "caption"), None)
             layout.addStretch()
 
         self.add_page("Mirror", build)
+
+    def view_only(self, enabled):
+        for key in ("pad", "screen", "private"):
+            self.controls[key].setEnabled(not enabled)
+
+    def preset(self, name):
+        values = {
+            "Low bandwidth": ("1024", "30", "2M"),
+            "Balanced": ("1920", "60", "8M"),
+            "High quality": ("2560", "60", "16M"),
+        }
+        for key, value in zip(("size", "fps", "rate"), values[name]):
+            self.controls[key].setCurrentText(value)
+        self.say(f"{name} · Applied size, frame rate and bit rate to new streams.")
 
     def options(self):
         return {
@@ -459,6 +548,10 @@ class Orbit(QMainWindow):
     def refresh(self):
         if self.scanning or self.closing:
             return
+        # Avoid repeatedly starting ADB at full frequency while minimized.
+        interval = 12000 if self.isMinimized() else 3000
+        if interval != self.timer.interval():
+            self.timer.setInterval(interval)
         self.scanning = True
 
         def updated(ok, out, err):
@@ -478,7 +571,9 @@ class Orbit(QMainWindow):
             self.picker.blockSignals(True)
             self.picker.clear()
             for d in devices:
-                self.picker.addItem(f"{d.model}  ·  {d.transport}", d.serial)
+                twin = sum(a.model == d.model and a.transport == d.transport for a in devices) > 1
+                name = d.serial[-8:] if twin else d.model
+                self.picker.addItem(f"{name}  ·  {d.transport}", d.serial)
                 self.picker.setItemData(
                     self.picker.count() - 1, d.serial, Qt.ItemDataRole.ToolTipRole
                 )
@@ -505,7 +600,7 @@ class Orbit(QMainWindow):
             profile = self.profiles.get(d.serial, {})
             for key, w in self.controls.items():
                 if isinstance(w, QCheckBox):
-                    w.setChecked(profile.get(key, False))
+                    w.setChecked(profile.get(key, key == "private") is True)
                 else:
                     w.setCurrentIndex(max(0, w.findData(profile[key])) if key in profile else 0)
         if d:
@@ -576,6 +671,7 @@ class Orbit(QMainWindow):
         proc.errorOccurred.connect(
             lambda e: finish(-1) if e == QProcess.ProcessError.FailedToStart else None
         )
+        proc.started.connect(lambda: self.say("Running  ·  " + name))
         self.say("Starting " + name)
         proc.start(self.tools["scrcpy"], args)
         return proc
@@ -602,15 +698,32 @@ class Orbit(QMainWindow):
         proc.terminate()
         QTimer.singleShot(3000, lambda: proc in self.sessions and proc.kill())
 
+    def stop_all(self):
+        self.widgets.reset()
+        self.controls["private"].setChecked(True)
+        for proc in list(self.sessions):
+            self.stop(proc)
+        self.go("Mirror")
+        self.say("Cleared the widget preview and requested all Orbit sessions to stop.")
+
     def closeEvent(self, event):
         if (
-            self.sessions
-            and QMessageBox.question(self, "Quit Orbit", "End all mirroring sessions and quit?")
-            != QMessageBox.StandardButton.Yes
-        ):
+            self.sessions or not self.storage.transfer.isHidden() or self.replay.exporting
+        ) and QMessageBox.question(
+            self,
+            "Quit Orbit",
+            "End all sessions and quit? Active file transfers or clip exports may be incomplete.",
+        ) != QMessageBox.StandardButton.Yes:
             event.ignore()
             return
+        self.shutdown()
+        event.accept()
+
+    def shutdown(self):
+        if self.closing:
+            return
         self.closing = True
+        self.timer.stop()
         for p in list(self.jobs):
             p.kill()
             p.waitForFinished(1000)
@@ -621,7 +734,7 @@ class Orbit(QMainWindow):
                     p.kill()
                     p.waitForFinished(1000)
         self.replay.close()
-        event.accept()
+        self.storage.clear_partial()
 
 
 def application():
@@ -634,5 +747,6 @@ def application():
 def main():
     app = application()
     window = Orbit()
+    app.aboutToQuit.connect(window.shutdown)
     window.show()
     return app.exec()

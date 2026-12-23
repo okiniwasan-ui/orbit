@@ -1,6 +1,6 @@
 import unittest
 
-from orbit.core import Device, parse_devices, mirror_args, endpoint
+from orbit.core import Device, endpoint, mirror_args, parse_devices
 
 
 class CoreTests(unittest.TestCase):

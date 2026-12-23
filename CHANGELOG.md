@@ -1,5 +1,11 @@
 # Release history
 
+## 1.0.0
+
+Orbit's first desktop release brings the five previews together. It adds stream presets, optional gamepad forwarding, view-only mirrors, a local tool picker and keyboard shortcuts. New profiles disable clipboard auto-sync by default. Orbit reduces device checks while minimized and clears unfinished downloads on normal shutdown.
+
+Install scrcpy 5.2 and Android platform-tools separately; FFmpeg is optional for silent instant replay. Desktop builds include Python and Qt. The Windows and macOS builds have no publisher signing certificate. Validation includes the Linux desktop and Android 14 emulator; physical device compatibility, Wi-Fi pairing and controller behavior remain hardware-dependent.
+
 ## 0.5.0
 
 Select an interactive region of the primary display and pin it on top. Save recent video from an opt-in rolling buffer with 30/60/120-second targets. Replay requires FFmpeg, produces silent MKV clips and follows device keyframes. Validated cropping, replay export, decoding and cleanup on Linux with an Android 14 emulator. Windows and macOS device testing pending.

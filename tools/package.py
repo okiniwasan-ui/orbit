@@ -1,13 +1,13 @@
 """Freeze Orbit for this machine, render every page, and archive the app."""
 
-import importlib.metadata as metadata
 import os
 import platform
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import sysconfig
+from importlib import metadata
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -47,8 +47,9 @@ def build():
         shutil.rmtree(folder)
     folder.mkdir(parents=True)
     shutil.copytree(bundle, folder / bundle.name, symlinks=True)
-    for doc in ("README.md", "LICENSE", "THIRD_PARTY.md"):
+    for doc in ("README.md", "LICENSE", "THIRD_PARTY.md", "CHANGELOG.md"):
         shutil.copyfile(ROOT / doc, folder / doc)
+    shutil.copytree(ROOT / "docs", folder / "docs")
     notices = folder / "licenses"
     notices.mkdir()
     for name in ("PyQt6", "PyQt6-Qt6", "PyQt6-sip", "PyInstaller"):

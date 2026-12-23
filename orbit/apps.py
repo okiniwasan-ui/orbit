@@ -5,11 +5,11 @@ import re
 import sys
 from pathlib import Path
 
-from PyQt6.QtCore import Qt, QStandardPaths
+from PyQt6.QtCore import QStandardPaths, Qt
 from PyQt6.QtWidgets import QLineEdit, QListWidget, QListWidgetItem
 
+from .core import mirror_args, saved_mapping
 from .style import label
-from .core import mirror_args
 
 PACKAGE = r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+"
 
@@ -56,7 +56,7 @@ def shortcut(serial, package, platform):
 class Apps:
     def __init__(self, window):
         self.w = window
-        self.favorites = json.loads(window.settings.value("favorites", "{}"))
+        self.favorites = saved_mapping(window.settings, "favorites", list)
         self.generation = 0
         window.add_page("Apps", self.build)
         self.reset()
@@ -137,6 +137,10 @@ class Apps:
         if package := self.selected():
             options = self.w.options()
             options.pop("size", None)
+            # scrcpy needs its control channel to launch a virtual display app.
+            if options.get("readonly"):
+                self.w.say("Turn off view-only mode on Mirror to start apps.", True)
+                return
             args = mirror_args(d, options)
             args[1] = "--window-title=Orbit · " + self.listed[package]
             self.w.launch(d, self.listed[package], args + app_args(package))

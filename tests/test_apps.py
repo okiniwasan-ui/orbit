@@ -1,4 +1,5 @@
 import unittest
+
 from orbit.apps import parse_apps, shortcut
 
 

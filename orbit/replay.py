@@ -10,8 +10,8 @@ from uuid import uuid4
 from PyQt6.QtCore import QTimer
 from PyQt6.QtNetwork import QLocalServer
 
-from .style import label, button
 from .core import mirror_args
+from .style import button, label
 
 
 def segments(manifest, seconds):
