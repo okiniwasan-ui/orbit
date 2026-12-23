@@ -1,0 +1,27 @@
+# Orbit
+
+A desktop companion for Android, built with Qt and powered by [scrcpy](https://github.com/Genymobile/scrcpy). Orbit runs locally and has no account, cloud service, or telemetry. This is an independent project.
+
+## Get started
+
+1. Install [scrcpy 5.2](https://github.com/Genymobile/scrcpy/releases) and [Android platform-tools](https://developer.android.com/tools/releases/platform-tools). Check `scrcpy --version` and `adb version` from a terminal.
+2. Download the wheel from [Releases](https://github.com/okiniwasan-ui/orbit/releases) and install it in a virtual environment with Python 3.10 or later. For a source checkout:
+
+   ```sh
+   python -m venv .venv
+   source .venv/bin/activate  # Windows PowerShell: .venv\Scripts\Activate.ps1
+   python -m pip install .
+   python -m orbit
+   ```
+
+3. On your Android device enable USB debugging in Developer options. Connect a data cable, unlock your phone and approve your own computer. Choose the phone in Orbit, adjust stream settings and click **Start mirroring**.
+
+If the tools are outside your `PATH`, set `ORBIT_ADB` and `ORBIT_SCRCPY` to their executable paths. Audio requires Android 11+. Start with H.264 if a codec fails. Close the mirror window to finish a session, or use **Sessions** in Orbit.
+
+## Privacy
+
+ADB authorization gives a computer extensive access. Use only your own trusted computer and devices, turn off debugging when finished, and disable clipboard auto-sync when handling private content. Some Android apps intentionally prevent capture. Orbit respects those restrictions.
+
+## Development
+
+Run `python -m unittest discover -s tests`. Python and Qt handle the desktop UI. ADB and scrcpy run as separate processes, using the selected serial explicitly. Orbit is GPL-3.0-only; external tools are distributed separately under their own licenses.

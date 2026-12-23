@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+build/
+dist/
+.ruff_cache/
+*.spec
+*.apk
+*.mkv
+*.mp4
+*.log
+.DS_Store

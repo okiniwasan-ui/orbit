@@ -1,0 +1,59 @@
+"""Pure parsers and command builders. Keep shell interpretation out of the desktop."""
+import os
+import shutil
+from dataclasses import dataclass
+from pathlib import Path
+
+
+def binary(name):
+    configured = os.environ.get("ORBIT_" + name.upper())
+    if configured:
+        return shutil.which(configured)
+    # Desktop launchers don't always inherit the interactive shell's PATH.
+    paths = [os.environ.get("PATH", ""), str(Path.home() / ".local/bin")]
+    if os.name != "nt":
+        paths.extend(("/opt/homebrew/bin", "/usr/local/bin"))
+    return shutil.which(name, path=os.pathsep.join(paths))
+
+
+@dataclass(frozen=True)
+class Device:
+    serial: str
+    state: str
+    model: str
+
+    @property
+    def ready(self):
+        return self.state == "device"
+
+    @property
+    def transport(self):
+        if self.serial.startswith("emulator-"):
+            return "Emulator"
+        if ":" in self.serial or "._adb-tls-connect" in self.serial:
+            return "Wi-Fi"
+        return "USB"
+
+
+def parse_devices(output):
+    devices = []
+    for line in output.splitlines():
+        fields = line.split()
+        if len(fields) < 2 or fields[1] not in ("device", "offline", "unauthorized", "no", "recovery"):
+            continue
+        model = next((v[6:] for v in fields[2:] if v.startswith("model:")), fields[0])
+        devices.append(Device(fields[0], fields[1], model.replace("_", " ")))
+    return devices
+
+
+def mirror_args(device, settings):
+    args = [f"--serial={device.serial}", f"--window-title=Orbit · {device.model}"]
+    for key, flag in (("size", "max-size"), ("fps", "max-fps"),
+                      ("rate", "video-bit-rate"), ("codec", "video-codec")):
+        if value := settings.get(key):
+            args.append(f"--{flag}={value}")
+    for key, flag in (("mute", "no-audio"), ("top", "always-on-top"),
+                      ("screen", "turn-screen-off"), ("private", "no-clipboard-autosync")):
+        if settings.get(key):
+            args.append("--" + flag)
+    return args
