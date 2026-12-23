@@ -1,0 +1,176 @@
+"""Pick a region in screenshot space, then let scrcpy handle live input."""
+
+import re
+
+from PyQt6.QtCore import QRect, Qt
+from PyQt6.QtGui import QPixmap
+from PyQt6.QtWidgets import QLabel, QRubberBand, QHBoxLayout, QVBoxLayout
+
+from .style import label
+from .core import mirror_args
+
+
+def crop_spec(x, y, width, height, rotated):
+    if min(width, height) < 64 or min(x, y) < 0:
+        raise ValueError("Select an area at least 64 pixels wide and high.")
+    if rotated:
+        x, y, width, height = y, x, height, width
+    # Round edges inward so encoder alignment doesn't reveal extra content.
+    left, top = x + x % 2, y + y % 2
+    w, h = (x + width - left) // 2 * 2, (y + height - top) // 2 * 2
+    if min(w, h) < 64:
+        raise ValueError("Make the selection a little larger.")
+    return f"{w}:{h}:{left}:{top}"
+
+
+class Selection(QLabel):
+    def __init__(self, changed):
+        super().__init__()
+        self.changed = changed
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setStyleSheet("background:#0b0c10;border-radius:10px;")
+        self.setFixedSize(320, 410)
+        self.setCursor(Qt.CursorShape.CrossCursor)
+        self.band = QRubberBand(QRubberBand.Shape.Rectangle, self)
+        self.origin = None
+
+    def load(self, pix):
+        self.origin = None
+        self.band.hide()
+        self.source = pix
+        if pix is None:
+            self.clear()
+            self.setText("No preview")
+            return
+        view = pix.scaled(
+            self.size(),
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+        self.setPixmap(view)
+        self.area = QRect(
+            (self.width() - view.width()) // 2,
+            (self.height() - view.height()) // 2,
+            view.width(),
+            view.height(),
+        )
+
+    def mousePressEvent(self, event):
+        if self.source and self.area.contains(event.pos()):
+            self.origin = event.pos()
+            self.band.hide()
+            self.changed(None)
+
+    def mouseMoveEvent(self, event):
+        if self.origin is not None:
+            self.band.setGeometry(
+                QRect(self.origin, event.pos()).normalized().intersected(self.area)
+            )
+            self.band.show()
+
+    def mouseReleaseEvent(self, event):
+        if self.origin is None:
+            return
+        self.mouseMoveEvent(event)
+        self.origin = None
+        rect = self.band.geometry().translated(-self.area.topLeft())
+        sx = self.source.width() / self.area.width()
+        sy = self.source.height() / self.area.height()
+        self.changed(
+            (
+                round(rect.x() * sx),
+                round(rect.y() * sy),
+                int(rect.width() * sx),
+                int(rect.height() * sy),
+            )
+        )
+
+
+class Widgets:
+    def __init__(self, w):
+        self.w = w
+        self.generation = 0
+        w.add_page("Widgets", self.build)
+        self.reset()
+
+    def build(self, layout):
+        from .ui import card
+
+        line = QHBoxLayout()
+        card(layout).addLayout(line)
+        self.preview = Selection(self.selection)
+        line.addWidget(self.preview)
+        line.addSpacing(16)
+        controls = QVBoxLayout()
+        controls.setSpacing(15)
+        line.addLayout(controls, 1)
+        controls.addStretch()
+        controls.addWidget(label("Pin a live region", "subtitle", True))
+        controls.addWidget(
+            label(
+                "1   Open a timer or controls on your phone.\n\n2   Get a preview and drag across the part you want to pin.",
+                "caption",
+                True,
+            )
+        )
+        controls.addWidget(self.w.needs_device("Get preview", self.capture))
+        self.details = label("", "caption", True)
+        controls.addWidget(self.details)
+        controls.addWidget(self.w.needs_device("Pin live widget", self.pin, True))
+        controls.addWidget(
+            label(
+                "This mirrors screen coordinates. Changing apps or rotating the phone changes what’s visible. The preview stays in memory only.",
+                "caption",
+                True,
+            )
+        )
+        controls.addStretch()
+        layout.addStretch()
+
+    def reset(self):
+        self.generation += 1
+        self.preview.load(None)
+        self.selection(None)
+
+    def selection(self, rect):
+        self.spec = None
+        self.details.setText("No region selected")
+        if rect:
+            try:
+                self.spec = crop_spec(*rect, self.rotated)
+                self.details.setText(f"{rect[2]} × {rect[3]} pixels selected")
+            except ValueError as exc:
+                self.details.setText(str(exc))
+
+    def capture(self, d):
+        self.reset()
+        token = self.generation
+
+        def got_image(ok, out, err):
+            if token != self.generation:
+                return
+            image = QPixmap()
+            if not ok or not image.loadFromData(out, "PNG"):
+                self.w.say(err or "Could not load preview.", True)
+                return
+            self.preview.load(image)
+            self.w.say("Drag on the preview to pick a region.")
+
+        def info(ok, out, err):
+            if token != self.generation:
+                return
+            match = re.search(rb"mCurrentOrientation=([0-3])\b", out)
+            if not match:
+                self.w.say("Couldn't determine screen orientation on this Android build.", True)
+                return
+            self.rotated = int(match[1]) % 2 == 1
+            self.w.job("adb", ["-s", d.serial, "exec-out", "screencap", "-p"], got_image)
+
+        self.w.job("adb", ["-s", d.serial, "shell", "dumpsys", "display"], info)
+
+    def pin(self, d):
+        if not self.spec:
+            self.w.say("Get a preview and select a region first.", True)
+            return
+        args = mirror_args(d, {"top": True, "mute": True, "private": True, "fps": "30"})
+        self.w.launch(d, "Live widget", args + ["--crop=" + self.spec, "--window-width=360"])

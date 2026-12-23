@@ -1,5 +1,9 @@
 # Release history
 
+## 0.5.0
+
+Select an interactive region of the primary display and pin it on top. Save recent video from an opt-in rolling buffer with 30/60/120-second targets. Replay requires FFmpeg, produces silent MKV clips and follows device keyframes. Validated cropping, replay export, decoding and cleanup on Linux with an Android 14 emulator. Windows and macOS device testing pending.
+
 ## 0.4.0
 
 Launch supported Android apps in resizable virtual displays. Search launchable apps, favorite them per device, and export Linux, macOS or Windows shortcuts. Android app and manufacturer restrictions apply.

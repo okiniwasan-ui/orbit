@@ -1,0 +1,280 @@
+"""Rolling video using scrcpy -> private local pipe -> FFmpeg stream copy."""
+
+import csv
+import os
+import re
+import tempfile
+from pathlib import Path
+from uuid import uuid4
+
+from PyQt6.QtCore import QTimer
+from PyQt6.QtNetwork import QLocalServer
+
+from .style import label, button
+from .core import mirror_args
+
+
+def segments(manifest, seconds):
+    """The FFmpeg CSV lists only completed, independently decodable chunks."""
+    rows = []
+    for entry in csv.reader(manifest.splitlines()):
+        if len(entry) != 3 or not re.fullmatch(r"part\d{3}\.mkv", entry[0]):
+            continue
+        try:
+            rows.append((entry[0], float(entry[1]), float(entry[2])))
+        except ValueError:
+            continue
+    if not rows:
+        return [], 0
+    selected = [r for r in rows if r[2] > rows[-1][2] - seconds]
+    if not selected:
+        return [], 0
+    return [r[0] for r in selected], rows[-1][2] - selected[0][1]
+
+
+class Replay:
+    def __init__(self, w):
+        self.w = w
+        self.folder = None
+        self.process = None
+        self.writer = None
+        self.server = None
+        self.exporting = False
+        self.timer = QTimer(w)
+        self.timer.timeout.connect(self.progress)
+        w.add_page("Replay", self.build)
+
+    def build(self, layout):
+        from .ui import Choice, card, row
+
+        box = card(layout)
+        box.addWidget(label("Instant replay", "subtitle"))
+        box.addWidget(
+            label(
+                "Open a mirror that keeps recent video in temporary local files. Save a clip after something happens. Replay is silent and requires FFmpeg.",
+                "",
+                True,
+            )
+        )
+        self.duration = Choice()
+        for seconds in (30, 60, 120):
+            self.duration.addItem(f"Last {seconds} seconds", seconds)
+        row(box, self.duration, self.w.needs_device("Start replay mirror", self.start, True))
+        self.indicator = label("Replay is off", "kicker", True)
+        box.addWidget(self.indicator)
+        self.save = button("Save recent clip", self.export, True)
+        self.stop_btn = button("Stop replay", self.stop)
+        self.stop_btn.setEnabled(False)
+        self.save.setEnabled(False)
+        row(
+            box, self.save, self.stop_btn, None, button("Open captures", self.w.storage.open_folder)
+        )
+        box.addWidget(
+            label(
+                "Clips end at the latest completed segment. Length depends on device keyframes and screen activity. Closing this mirror clears unsaved segments. An unexpected crash may leave temporary files behind.",
+                "caption",
+                True,
+            )
+        )
+        layout.addStretch()
+
+    def read(self):
+        try:
+            data = (Path(self.folder.name) / "index.csv").read_text()
+        except OSError:
+            return [], 0
+        return segments(data, self.duration.currentData())
+
+    def progress(self):
+        names, time = self.read()
+        self.indicator.setText(
+            f"{self.model}    /    {time:.0f}s ready"
+            if names
+            else f"{self.model}    /    Waiting for video…"
+        )
+        self.save.setEnabled(bool(names) and not self.exporting)
+
+    def start(self, d):
+        if self.folder:
+            self.w.say("Finish the current replay first.", True)
+            return
+        if not self.w.tools["ffmpeg"]:
+            self.w.say("Install FFmpeg or set ORBIT_FFMPEG to its path and restart.", True)
+            return
+        self.model = d.model
+        try:
+            self.folder = tempfile.TemporaryDirectory(prefix="orbit-replay-")
+            root = Path(self.folder.name)
+            if os.name == "nt":
+                self.server = QLocalServer(self.w)
+                self.server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
+                self.server.newConnection.connect(self.accept)
+                if not self.server.listen("orbit-" + uuid4().hex):
+                    raise OSError(self.server.errorString())
+                destination = self.server.fullServerName()
+                source = "pipe:0"
+            else:
+                destination = str(root / "stream")
+                os.mkfifo(destination, 0o600)
+                source = destination
+        except OSError as exc:
+            self.close()
+            self.w.say(exc, True)
+            return
+        self.writer = self.w.new_process()
+        self.writer.setWorkingDirectory(str(root))
+        self.writer.finished.connect(
+            lambda code, status, writer=self.writer: self.writer_exit(writer, code)
+        )
+        self.writer.start(
+            self.w.tools["ffmpeg"],
+            [
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "matroska",
+                "-i",
+                source,
+                "-map",
+                "0:v:0",
+                "-c:v",
+                "copy",
+                "-f",
+                "segment",
+                "-segment_time",
+                "2",
+                "-segment_list",
+                "index.csv",
+                "-segment_list_size",
+                "64",
+                "-segment_wrap",
+                "68",
+                "-reset_timestamps",
+                "1",
+                "part%03d.mkv",
+            ],
+        )
+        if not self.writer.waitForStarted(1500):
+            self.close()
+            self.w.say("FFmpeg failed to start.", True)
+            return
+        self.stop_btn.setEnabled(True)
+        self.timer.start(750)
+        args = mirror_args(
+            d,
+            {
+                "mute": True,
+                "codec": "h264",
+                "size": "1920",
+                "fps": "30",
+                "rate": "6M",
+                "private": True,
+            },
+        )
+        self.process = self.w.launch(
+            d,
+            "Replay",
+            args
+            + [
+                "--record=" + destination,
+                "--record-format=mkv",
+                "--video-codec-options=i-frame-interval=1",
+            ],
+            self.ended,
+        )
+
+    def accept(self):
+        # Windows: FFmpeg reads stdin because both programs normally open a pipe as clients.
+        socket = self.server.nextPendingConnection()
+        self.server.close()
+        writer = self.writer
+
+        def drain():
+            if writer is self.writer:
+                writer.write(socket.readAll())
+
+        socket.readyRead.connect(drain)
+        drain()
+
+    def writer_exit(self, writer, code):
+        if writer is self.writer and code:
+            error = bytes(writer.readAllStandardError()).decode(errors="replace").strip()
+            self.indicator.setText("Replay stopped: " + (error[-180:] or "FFmpeg failed."))
+            self.timer.stop()
+            self.save.setEnabled(False)
+            self.stop()
+
+    def export(self):
+        if not self.folder or self.exporting or not self.w.storage.ensure_folder():
+            return
+        names, _ = self.read()
+        if not names:
+            self.w.say("Wait for a complete segment.", True)
+            return
+        manifest = Path(self.folder.name) / "snapshot.txt"
+        try:
+            manifest.write_text("".join("file '" + name + "'\n" for name in names))
+        except OSError as exc:
+            self.w.say(exc, True)
+            return
+        self.exporting = True
+        self.save.setEnabled(False)
+        path = self.w.storage.output("-replay.mkv")
+
+        def complete(ok, out, err):
+            self.exporting = False
+            self.w.say("Saved " + path.name if ok else err, not ok)
+            if not self.process:
+                self.close()
+
+        self.w.job(
+            "ffmpeg",
+            [
+                "-loglevel",
+                "error",
+                "-n",
+                "-f",
+                "concat",
+                "-safe",
+                "1",
+                "-i",
+                str(manifest),
+                "-c",
+                "copy",
+                str(path),
+            ],
+            complete,
+            60000,
+        )
+
+    def stop(self):
+        if self.process in self.w.sessions:
+            self.w.stop(self.process)
+
+    def ended(self):
+        self.process = None
+        if not self.exporting:
+            self.close()
+
+    def close(self):
+        self.timer.stop()
+        self.save.setEnabled(False)
+        self.stop_btn.setEnabled(False)
+        self.indicator.setText("Replay is off")
+        if self.server:
+            self.server.close()
+            self.server.deleteLater()
+            self.server = None
+        if self.writer:
+            writer, self.writer = self.writer, None
+            writer.kill()
+            writer.waitForFinished(1500)
+            writer.deleteLater()
+        if self.folder:
+            try:
+                self.folder.cleanup()
+            except OSError as exc:
+                self.w.say(f"Could not remove temporary replay files: {exc}", True)
+            self.folder = None

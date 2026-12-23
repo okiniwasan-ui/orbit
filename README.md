@@ -32,6 +32,16 @@ Open **Apps**, search by name and double-click a row. Orbit requests a resizable
 
 Use **Files** to browse shared storage, drop one file into the current folder, or download a selected file. Android may restrict some directories. Uploads copy APKs as files. Check the phone and destination before confirming. **Capture** saves PNG screenshots and MKV recordings to the chosen local folder. Close the scrcpy window normally to finalize a recording.
 
+## Live widgets
+
+In **Widgets**, get a preview, drag over a region, then choose **Pin live widget**. The always-on-top crop accepts clicks and key presses through scrcpy, with audio and automatic clipboard sync off. The preview stays in memory. This follows coordinates on the main display, so changing screens can expose different content. Re-select after rotating. A device must report its display orientation to ADB.
+
+## Instant replay
+
+Install [FFmpeg](https://ffmpeg.org/download.html) on `PATH` or set `ORBIT_FFMPEG` and restart. In **Replay**, start a dedicated mirror. Choose a 30, 60 or 120 second target and press **Save recent clip** to copy the latest complete segments to the capture folder. Short sessions will yield shorter clips. Screen activity and keyframes affect the exact length and end time. Sound is off. FFmpeg remuxes H.264 without re-encoding it.
+
+Replay uses a private temporary directory and reuses 68 segment names, targeting two seconds each. This rolling window is independent of the clip length selector. Stopping the session removes unsaved segments on normal exit; a crash may leave `orbit-replay-*` files in your OS temp folder. Avoid mirroring sensitive content.
+
 ## Privacy
 
 ADB authorization gives a computer extensive access. Use only your own trusted computer and devices, turn off debugging when finished, and disable clipboard auto-sync when handling private content. Some Android apps intentionally prevent capture. Orbit respects those restrictions.

@@ -3,7 +3,7 @@ import json
 import time
 import re
 
-from PyQt6.QtCore import QProcess, QSettings, Qt, QTimer
+from PyQt6.QtCore import QProcess, QProcessEnvironment, QSettings, Qt, QTimer
 from PyQt6.QtGui import QIcon, QPainter, QColor, QPen
 from PyQt6.QtWidgets import (
     QApplication,
@@ -26,6 +26,8 @@ from .core import binary, parse_devices, mirror_args, endpoint
 from .style import THEME, Phone, button, label, logo
 from .storage import Storage
 from .apps import Apps
+from .widgets import Widgets
+from .replay import Replay
 
 
 class Choice(QComboBox):
@@ -75,7 +77,7 @@ class Orbit(QMainWindow):
         self.scanning = self.closing = False
         self.actions = []
         self.nav = {}
-        self.tools = {k: binary(k) for k in ("adb", "scrcpy")}
+        self.tools = {k: binary(k) for k in ("adb", "scrcpy", "ffmpeg")}
         self.device = None
         self.last = self.settings.value("last", "")
         self.frame = QWidget()
@@ -126,6 +128,8 @@ class Orbit(QMainWindow):
         self.add_page("Wireless", self.wireless)
         self.apps = Apps(self)
         self.storage = Storage(self)
+        self.widgets = Widgets(self)
+        self.replay = Replay(self)
         self.sidebar.addStretch()
         self.running = button("Sessions  ·  0", self.show_sessions)
         self.sidebar.addWidget(self.running)
@@ -173,7 +177,8 @@ class Orbit(QMainWindow):
         box = card(layout)
         box.addWidget(label("Local tools", "subtitle"))
         for key, path in self.tools.items():
-            box.addWidget(label(f"{key}    ·    {path or 'Missing from PATH'}", "caption", True))
+            name = "ffmpeg (Replay only)" if key == "ffmpeg" else key
+            box.addWidget(label(f"{name}    ·    {path or 'Missing from PATH'}", "caption", True))
         box.addWidget(
             label(
                 "Install scrcpy 5.2 and Android platform-tools, then restart Orbit. You can also set ORBIT_ADB and ORBIT_SCRCPY to executable paths.",
@@ -242,7 +247,7 @@ class Orbit(QMainWindow):
             prefs.addLayout(toggles)
             for i, (key, title) in enumerate(
                 [
-                    ("mute", "Mute phone audio"),
+                    ("mute", "Disable audio forwarding"),
                     ("top", "Always on top"),
                     ("screen", "Turn phone screen off"),
                     ("private", "Disable clipboard auto-sync"),
@@ -405,13 +410,24 @@ class Orbit(QMainWindow):
         self.status.style().unpolish(self.status)
         self.status.style().polish(self.status)
 
+    def new_process(self):
+        proc = QProcess(self)
+        env = QProcessEnvironment.systemEnvironment()
+        if self.tools["adb"]:
+            env.insert("ADB", self.tools["adb"])
+        if getattr(sys, "frozen", False) and sys.platform.startswith("linux"):
+            # Don't shadow system libraries with PyInstaller's private copies.
+            env.insert("LD_LIBRARY_PATH", env.value("LD_LIBRARY_PATH_ORIG", ""))
+        proc.setProcessEnvironment(env)
+        return proc
+
     def job(self, tool, args, done, timeout=15000, stdin=None):
         """Run one bounded job; preserve binary stdout (e.g. PNG) separately."""
         command = self.tools.get(tool)
         if not command:
             done(False, b"", f"{tool} missing. See Setup.")
             return
-        proc = QProcess(self)
+        proc = self.new_process()
         self.jobs.add(proc)
         timer = QTimer(proc)
         timer.setSingleShot(True)
@@ -516,6 +532,7 @@ class Orbit(QMainWindow):
         if previous != d:
             self.storage.reset()
             self.apps.reset()
+            self.widgets.reset()
             if d and d.ready and self.heading.text() == "Apps":
                 self.apps.refresh(d)
             if d and d.ready and self.heading.text() == "Files":
@@ -527,7 +544,7 @@ class Orbit(QMainWindow):
             if on_end:
                 on_end()
             return
-        proc = QProcess(self)
+        proc = self.new_process()
         name = f"{device.model}  ·  {title}"
         self.sessions[proc] = name
         self.running.setText(f"Sessions  ·  {len(self.sessions)}")
@@ -603,6 +620,7 @@ class Orbit(QMainWindow):
                 if not p.waitForFinished(3000):
                     p.kill()
                     p.waitForFinished(1000)
+        self.replay.close()
         event.accept()
 
 
