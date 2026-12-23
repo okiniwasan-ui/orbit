@@ -24,6 +24,10 @@ Use **Wireless** on Android 11+ on a trusted private IPv4 network. Enter the pai
 
 Click **Save device profile** to remember stream options for the selected ADB serial. USB and wireless identifiers can differ.
 
+## Android apps on the desktop
+
+Open **Apps**, search by name and double-click a row. Orbit requests a resizable virtual display from scrcpy. Some manufacturers and Android apps restrict this. Save favorites per device or export a desktop shortcut. The shortcut launches scrcpy directly, with audio and clipboard auto-sync disabled. It requires `scrcpy` on `PATH` and the same connected ADB serial. Some Linux desktops require “Allow Launching” on new shortcuts.
+
 ## Files and capture
 
 Use **Files** to browse shared storage, drop one file into the current folder, or download a selected file. Android may restrict some directories. Uploads copy APKs as files. Check the phone and destination before confirming. **Capture** saves PNG screenshots and MKV recordings to the chosen local folder. Close the scrcpy window normally to finalize a recording.

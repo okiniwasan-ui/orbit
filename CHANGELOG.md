@@ -1,5 +1,9 @@
 # Release history
 
+## 0.4.0
+
+Launch supported Android apps in resizable virtual displays. Search launchable apps, favorite them per device, and export Linux, macOS or Windows shortcuts. Android app and manufacturer restrictions apply.
+
 ## 0.3.0
 
 Shared-storage browser, single-file upload and download, drag and drop, PNG screenshots and MKV screen recording. Use the scrcpy window close button to finalize recordings.

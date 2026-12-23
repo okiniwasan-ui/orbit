@@ -25,6 +25,7 @@ from . import __version__
 from .core import binary, parse_devices, mirror_args, endpoint
 from .style import THEME, Phone, button, label, logo
 from .storage import Storage
+from .apps import Apps
 
 
 class Choice(QComboBox):
@@ -107,7 +108,7 @@ class Orbit(QMainWindow):
         body.setSpacing(17)
         self.heading = label("", "heading")
         self.picker = Choice()
-        self.picker.setMinimumWidth(190)
+        self.picker.setMinimumWidth(270)
         self.picker.setMaximumWidth(310)
         self.picker.currentIndexChanged.connect(self.select)
         row(body, self.heading, None, self.picker, button("Refresh", self.refresh))
@@ -123,6 +124,7 @@ class Orbit(QMainWindow):
         self.retry_at = 0
         self.connecting = False
         self.add_page("Wireless", self.wireless)
+        self.apps = Apps(self)
         self.storage = Storage(self)
         self.sidebar.addStretch()
         self.running = button("Sessions  ·  0", self.show_sessions)
@@ -157,6 +159,8 @@ class Orbit(QMainWindow):
         self.heading.setText(name)
         if name == "Files" and self.device and self.device.ready:
             self.storage.reload(self.device)
+        if name == "Apps" and self.device and self.device.ready and not self.apps.listed:
+            self.apps.refresh(self.device)
 
     def needs_device(self, text, action, primary=False):
         btn = button(
@@ -494,7 +498,9 @@ class Orbit(QMainWindow):
         for btn in self.actions:
             btn.setEnabled(bool(d and d.ready))
         self.connection.setText(
-            f"{d.transport.upper()}   /   {d.state.upper()}" if d else "GET STARTED"
+            f"{d.transport.upper()}   /   {'CONNECTED' if d.ready else d.state.upper()}"
+            if d
+            else "GET STARTED"
         )
         self.model.setText(d.model if d else "Connect your Android device")
         hints = {
@@ -509,6 +515,9 @@ class Orbit(QMainWindow):
         )
         if previous != d:
             self.storage.reset()
+            self.apps.reset()
+            if d and d.ready and self.heading.text() == "Apps":
+                self.apps.refresh(d)
             if d and d.ready and self.heading.text() == "Files":
                 self.storage.reload(d)
 
