@@ -11,7 +11,7 @@ from PyQt6.QtGui import QDesktopServices, QImage
 from PyQt6.QtWidgets import QFileDialog, QListWidget, QListWidgetItem, QMessageBox, QProgressBar
 
 from .core import mirror_args
-from .style import button, label
+from .style import WheelScroll, button, label
 
 ROOT = PurePosixPath("/sdcard")
 DATA = Qt.ItemDataRole.UserRole
@@ -81,9 +81,11 @@ class Storage:
             self.w.needs_device("Reload", self.reload),
         )
         self.items = DropList()
+        self.items.setUniformItemSizes(True)
         self.items.on_file = lambda file: self.upload(self.w.device, file)
         self.items.setAcceptDrops(True)
         self.items.itemDoubleClicked.connect(self.open_item)
+        self.scroll = WheelScroll(self.items)
         layout.addWidget(self.items, 1)
         self.transfer = QProgressBar()
         self.transfer.setRange(0, 0)

@@ -5,7 +5,18 @@ import sys
 import time
 from pathlib import Path
 
-from PyQt6.QtCore import QProcess, QProcessEnvironment, QSettings, Qt, QTimer
+from PyQt6.QtCore import (
+    QEasingCurve,
+    QEvent,
+    QPoint,
+    QProcess,
+    QProcessEnvironment,
+    QPropertyAnimation,
+    QSettings,
+    QSize,
+    Qt,
+    QTimer,
+)
 from PyQt6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPen, QShortcut
 from PyQt6.QtWidgets import (
     QApplication,
@@ -20,6 +31,7 @@ from PyQt6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QStackedWidget,
+    QStyle,
     QVBoxLayout,
     QWidget,
 )
@@ -37,8 +49,14 @@ from .core import (
 )
 from .replay import Replay
 from .storage import Storage
-from .style import THEME, Phone, button, label, logo
+from .style import THEME, Phone, Switch, button, label, logo, nav_icon
 from .widgets import Widgets
+
+PRESETS = {
+    "Low bandwidth": ("1024", "30", "2M"),
+    "Balanced": ("1920", "60", "8M"),
+    "High quality": ("2560", "60", "16M"),
+}
 
 
 class Choice(QComboBox):
@@ -100,9 +118,16 @@ class Orbit(QMainWindow):
         root.setSpacing(0)
         rail = QWidget()
         rail.setObjectName("rail")
-        rail.setFixedWidth(185)
+        rail.setFixedWidth(192)
+        self.marker = QFrame(rail)
+        self.marker.setObjectName("marker")
+        self.marker.setFixedSize(4, 22)
+        self.slide = QPropertyAnimation(self.marker, b"pos", self)
+        self.slide.setDuration(175)
+        self.slide.setEasingCurve(QEasingCurve.Type.OutCubic)
         root.addWidget(rail)
         self.sidebar = QVBoxLayout(rail)
+        self.sidebar.setSpacing(6)
         self.sidebar.setContentsMargins(15, 24, 15, 22)
         icon = label("")
         icon.setPixmap(
@@ -123,6 +148,7 @@ class Orbit(QMainWindow):
         body.setSpacing(17)
         self.heading = label("", "heading")
         self.picker = Choice()
+        self.picker.setAccessibleName("Android device")
         self.picker.setMinimumWidth(270)
         self.picker.setMaximumWidth(310)
         self.picker.currentIndexChanged.connect(self.select)
@@ -174,15 +200,48 @@ class Orbit(QMainWindow):
         layout.setSpacing(15)
         i = self.stack.addWidget(page)
         tab = button(name, lambda: self.go(name))
+        tab.setIcon(nav_icon(name))
+        tab.setIconSize(QSize(27, 20))
+        tab.setToolTip(
+            f"{name}  ·  "
+            + QKeySequence(f"Ctrl+{i + 1}").toString(QKeySequence.SequenceFormat.NativeText)
+        )
         tab.setCheckable(True)
+        tab.installEventFilter(self)
         tab.setObjectName("nav")
         self.nav[name] = (i, tab)
         self.sidebar.addWidget(tab)
         builder(layout)
 
+    def animate_controls(self):
+        return not self.reduced.isChecked() and self.style().styleHint(
+            QStyle.StyleHint.SH_Widget_Animate
+        )
+
+    def eventFilter(self, obj, event):
+        if (
+            event.type() in (QEvent.Type.Move, QEvent.Type.Resize, QEvent.Type.Show)
+            and obj.isChecked()
+        ):
+            self.place_marker(obj, False)
+        return super().eventFilter(obj, event)
+
+    def place_marker(self, tab, animate):
+        self.slide.stop()
+        target = QPoint(0, tab.y() + (tab.height() - self.marker.height()) // 2)
+        if animate and self.marker.isVisible() and self.animate_controls():
+            self.slide.setStartValue(self.marker.pos())
+            self.slide.setEndValue(target)
+            self.slide.start()
+        else:
+            self.marker.move(target)
+
     def go(self, name):
         for page, (_, tab) in self.nav.items():
             tab.setChecked(page == name)
+        if self.heading.text() == name:
+            return
+        self.place_marker(self.nav[name][1], True)
         self.stack.setCurrentIndex(self.nav[name][0])
         self.heading.setText(name)
         if name == "Files" and self.device and self.device.ready:
@@ -220,6 +279,10 @@ class Orbit(QMainWindow):
             )
         )
         steps = card(layout)
+        steps.setSpacing(8)
+        self.reduced = QCheckBox("Reduce motion")
+        self.reduced.setChecked(self.settings.value("reduceMotion", False, type=bool))
+        self.reduced.toggled.connect(self.set_reduced)
         steps.addWidget(label("Connect over USB", "subtitle"))
         for text in [
             "1   In Settings → About phone, tap Build number seven times to enable Developer options.",
@@ -235,7 +298,17 @@ class Orbit(QMainWindow):
                 True,
             )
         )
+        steps.addWidget(self.reduced)
         layout.addStretch()
+
+    def set_reduced(self, enabled):
+        self.settings.setValue("reduceMotion", enabled)
+        if enabled:
+            self.place_marker(self.nav[self.heading.text()][1], False)
+            self.apps.scroll.motion.stop()
+            self.storage.scroll.motion.stop()
+            for switch in self.findChildren(Switch):
+                switch.move_thumb(switch.isChecked())
 
     def show_path(self, key):
         path = self.tools[key]
@@ -284,11 +357,12 @@ class Orbit(QMainWindow):
     def mirror_page(self):
         def build(layout):
             hero = card(layout)
-            line = row(hero, Phone())
+            hero.parentWidget().setObjectName("hero")
+            line = row(hero)
             column = QVBoxLayout()
             line.addLayout(column, 1)
             self.connection = label("", "kicker")
-            self.model = label("", "subtitle", True)
+            self.model = label("", "model", True)
             self.hint = label("", "caption", True)
             for w in (self.connection, self.model, self.hint):
                 column.addWidget(w)
@@ -299,16 +373,21 @@ class Orbit(QMainWindow):
                 button("Setup guide", lambda: self.go("Setup")),
                 None,
             )
+            line.addWidget(Phone())
             prefs = card(layout)
-            row(
-                prefs,
-                label("Stream settings", "subtitle"),
-                None,
-                *[
-                    button(name, lambda n=name: self.preset(n))
-                    for name in ("Low bandwidth", "Balanced", "High quality")
-                ],
-            )
+            segments = QFrame()
+            segments.setObjectName("segments")
+            group = QHBoxLayout(segments)
+            group.setSpacing(2)
+            group.setContentsMargins(3, 3, 3, 3)
+            self.presets = {}
+            for name in PRESETS:
+                option = button(name, lambda n=name: self.preset(n))
+                option.setObjectName("preset")
+                option.setCheckable(True)
+                group.addWidget(option)
+                self.presets[name] = option
+            row(prefs, label("Stream settings", "subtitle"), None, segments)
             grid = QGridLayout()
             grid.setHorizontalSpacing(16)
             grid.setVerticalSpacing(9)
@@ -325,10 +404,15 @@ class Orbit(QMainWindow):
                 combo = Choice()
                 for value in values:
                     combo.addItem(value, None if value in ("Original", "Unlimited") else value)
+                combo.setAccessibleName(title)
                 grid.addWidget(label(title, "caption"), 0, i)
                 grid.addWidget(combo, 1, i)
                 self.controls[key] = combo
+            for key in ("size", "fps", "rate"):
+                self.controls[key].currentIndexChanged.connect(self.sync_presets)
+            self.sync_presets()
             toggles = QGridLayout()
+            toggles.setVerticalSpacing(10)
             prefs.addLayout(toggles)
             for i, (key, title) in enumerate(
                 [
@@ -340,7 +424,7 @@ class Orbit(QMainWindow):
                     ("readonly", "View-only mirror"),
                 ]
             ):
-                self.controls[key] = QCheckBox(title)
+                self.controls[key] = Switch(title)
                 toggles.addWidget(self.controls[key], i // 2, i % 2)
             self.controls["private"].setChecked(True)
             self.controls["readonly"].toggled.connect(self.view_only)
@@ -353,14 +437,15 @@ class Orbit(QMainWindow):
         for key in ("pad", "screen", "private"):
             self.controls[key].setEnabled(not enabled)
 
+    def sync_presets(self):
+        values = tuple(self.controls[k].currentText() for k in ("size", "fps", "rate"))
+        for name, option in self.presets.items():
+            option.setChecked(PRESETS[name] == values)
+
     def preset(self, name):
-        values = {
-            "Low bandwidth": ("1024", "30", "2M"),
-            "Balanced": ("1920", "60", "8M"),
-            "High quality": ("2560", "60", "16M"),
-        }
-        for key, value in zip(("size", "fps", "rate"), values[name]):
+        for key, value in zip(("size", "fps", "rate"), PRESETS[name]):
             self.controls[key].setCurrentText(value)
+        self.sync_presets()
         self.say(f"{name} · Applied size, frame rate and bit rate to new streams.")
 
     def options(self):
@@ -619,6 +704,9 @@ class Orbit(QMainWindow):
             self.settings.setValue("last", d.serial)
         for btn in self.actions:
             btn.setEnabled(bool(d and d.ready))
+        self.connection.setObjectName("online" if d and d.ready else "kicker")
+        self.connection.style().unpolish(self.connection)
+        self.connection.style().polish(self.connection)
         self.connection.setText(
             f"{d.transport.upper()}   /   {'CONNECTED' if d.ready else d.state.upper()}"
             if d

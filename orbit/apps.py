@@ -7,11 +7,12 @@ import shlex
 import sys
 from pathlib import Path
 
-from PyQt6.QtCore import QStandardPaths, Qt
-from PyQt6.QtWidgets import QLineEdit, QListWidget, QListWidgetItem
+from PyQt6.QtCore import QModelIndex, QSortFilterProxyModel, QStandardPaths, Qt
+from PyQt6.QtGui import QStandardItem, QStandardItemModel
+from PyQt6.QtWidgets import QLineEdit, QListView
 
 from .core import mirror_args, saved_mapping
-from .style import label
+from .style import WheelScroll, label
 
 PACKAGE = r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+"
 
@@ -86,10 +87,23 @@ class Apps:
 
         self.search = QLineEdit()
         self.search.setPlaceholderText("Search app names or packages…")
-        self.search.textChanged.connect(self.render)
-        row(layout, self.search, self.w.needs_device("Reload", self.refresh))
-        self.items = QListWidget()
-        self.items.itemDoubleClicked.connect(lambda _: self.launch(self.w.device))
+        self.search.setClearButtonEnabled(True)
+        self.search.setAccessibleName("Search apps")
+        self.search.textChanged.connect(self.filter_apps)
+        self.matches = label("", "caption")
+        self.matches.setFixedSize(100, 26)
+        self.matches.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        row(layout, self.search, self.matches, self.w.needs_device("Reload", self.refresh))
+        self.items = QListView()
+        self.items.setUniformItemSizes(True)
+        self.items.setEditTriggers(QListView.EditTrigger.NoEditTriggers)
+        self.source = QStandardItemModel(self.items)
+        self.results = QSortFilterProxyModel(self.items)
+        self.results.setSourceModel(self.source)
+        self.results.setFilterRole(Qt.ItemDataRole.UserRole + 1)
+        self.items.setModel(self.results)
+        self.items.doubleClicked.connect(lambda _: self.launch(self.w.device))
+        self.scroll = WheelScroll(self.items)
         layout.addWidget(self.items, 1)
         row(
             layout,
@@ -107,19 +121,24 @@ class Apps:
         )
 
     def reset(self):
+        self.loading = False
         self.generation += 1
         self.listed = {}
-        self.items.clear()
+        self.source.clear()
         self.search.clear()
+        self.show_count()
 
     def refresh(self, d):
-        self.reset()
+        if self.loading:
+            return
+        self.loading = True
         token = self.generation
         self.w.say("Loading launchable apps…")
 
         def show(ok, out, err):
             if token != self.generation:
                 return
+            self.loading = False
             self.listed = parse_apps(out.decode(errors="replace")) if ok else {}
             self.render()
             self.w.say(
@@ -131,26 +150,47 @@ class Apps:
 
         self.w.job("scrcpy", ["--serial=" + d.serial, "--list-apps"], show, 30000)
 
+    def filter_apps(self, text):
+        # Never silently retarget a launch or shortcut when a row disappears.
+        self.scroll.motion.stop()
+        previous = self.items.currentIndex().data(Qt.ItemDataRole.UserRole)
+        self.results.setFilterFixedString(text.casefold())
+        if self.items.currentIndex().data(Qt.ItemDataRole.UserRole) != previous:
+            self.items.setCurrentIndex(QModelIndex())
+
+        self.show_count()
+
+    def show_count(self):
+        total = len(self.listed)
+        self.matches.setText(
+            f"{self.results.rowCount()} of {total}"
+            if self.search.text()
+            else ("1 app" if total == 1 else f"{total} apps")
+        )
+
     def render(self):
-        self.items.clear()
+        previous = self.items.currentIndex().data(Qt.ItemDataRole.UserRole)
+        self.source.clear()
         if not self.w.device:
             return
-        favorites = self.favorites.get(self.w.device.serial, [])
-        query = self.search.text().casefold()
+        favorites = set(self.favorites.get(self.w.device.serial, []))
         for package, name in sorted(
             self.listed.items(), key=lambda pair: (pair[0] not in favorites, pair[1].casefold())
         ):
-            if query not in (name + " " + package).casefold():
-                continue
-            item = QListWidgetItem(
+            item = QStandardItem(
                 ("★   " if package in favorites else "") + name + "     ·     " + package
             )
-            item.setData(Qt.ItemDataRole.UserRole, package)
-            self.items.addItem(item)
+            item.setData(package, Qt.ItemDataRole.UserRole)
+            item.setData((name + " " + package).casefold(), Qt.ItemDataRole.UserRole + 1)
+            self.source.appendRow(item)
+            if package == previous:
+                self.items.setCurrentIndex(self.results.mapFromSource(item.index()))
+
+        self.show_count()
 
     def selected(self):
-        if item := self.items.currentItem():
-            return item.data(Qt.ItemDataRole.UserRole)
+        if package := self.items.currentIndex().data(Qt.ItemDataRole.UserRole):
+            return package
         self.w.say("Select an app first.", True)
 
     def launch(self, d):

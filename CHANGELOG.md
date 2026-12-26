@@ -1,5 +1,13 @@
 # Release history
 
+## Unreleased
+
+- Apps filters the current list as you type. Reloading keeps your search, and switching tabs during a scan reuses the same request.
+- The Mirror page highlights the preset that matches your size, frame limit and bit rate. Custom combinations leave all three presets unselected.
+- Navigation, switches and mouse-wheel scrolling in Apps and Files now ease into place. Choose **Setup → Reduce motion** to turn these animations off.
+
+![Orbit's updated Mirror dashboard with a simulated device and Balanced selected](docs/mirror-preview.png)
+
 ## 1.1.0
 
 The desktop downloads now include scrcpy 5.2, its matching Android server, ADB and a small FFmpeg build for replay. Orbit discovers them automatically. Windows gets a per-user EXE installer with a Start menu entry, Intel Macs get a DMG, and Linux users can choose DEB, RPM, Arch, AppImage or a portable tarball. New desktop shortcuts can use Orbit's included tools. The Python wheel still uses external tools.

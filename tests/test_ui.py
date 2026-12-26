@@ -8,7 +8,8 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtCore import QSettings
+from PyQt6.QtCore import QPoint, QPointF, QSettings, Qt
+from PyQt6.QtGui import QWheelEvent
 from PyQt6.QtTest import QTest
 
 from orbit.ui import Orbit, application
@@ -41,6 +42,136 @@ class DesktopTests(unittest.TestCase):
 
         with patch.object(self.window, "job", side_effect=fake):
             self.window.refresh()
+
+    def test_live_filter_and_favorite_keep_package_identity(self):
+        w = self.window
+        self.connect(b"a device")
+        apps = w.apps
+        apps.listed = {"org.alpha": "Alpha", "org.beta": "Straße", "org.gamma": "Gamma"}
+        apps.render()
+        apps.items.setCurrentIndex(apps.results.index(1, 0))
+        self.assertEqual(apps.selected(), "org.gamma")
+        with patch.object(apps, "render") as render:
+            apps.search.setText("ORG.G")
+            self.assertEqual(apps.matches.text(), "1 of 3")
+            self.assertEqual(apps.selected(), "org.gamma")
+            apps.search.setText("STRASSE")
+            self.assertFalse(apps.items.currentIndex().isValid())
+            apps.search.setText("org.*")
+            self.assertEqual(apps.results.rowCount(), 0)
+            apps.search.clear()
+            render.assert_not_called()
+        apps.items.setCurrentIndex(apps.results.index(2, 0))
+        apps.favorite(w.device)
+        self.assertEqual(apps.selected(), "org.beta")
+        self.assertEqual(apps.items.currentIndex().row(), 0)
+        with patch.object(w, "launch") as launch:
+            apps.launch(w.device)
+            self.assertIn("--start-app=org.beta", launch.call_args.args[2])
+
+    def test_rapid_navigation_shares_app_request_until_device_changes(self):
+        w = self.window
+        self.connect(b"a device\nb device")
+        with patch.object(w, "job") as job:
+            w.go("Apps")
+            w.go("Mirror")
+            w.go("Apps")
+            w.apps.search.setText("clock")
+            job.assert_called_once()
+            old = job.call_args.args[2]
+            w.picker.setCurrentIndex(1)
+            self.assertEqual(job.call_count, 2)
+            old(True, b"* Clock org.clock", "")
+            self.assertTrue(w.apps.loading)
+            self.assertEqual(w.apps.search.text(), "")
+            job.call_args.args[2](True, b"* Maps org.maps", "")
+            self.assertEqual(w.apps.listed, {"org.maps": "Maps"})
+            w.apps.search.setText("map")
+            w.apps.refresh(w.device)
+            self.assertEqual(w.apps.results.rowCount(), 1)
+            job.call_args.args[2](True, b"* Maps org.maps\n* Other org.other", "")
+            self.assertEqual(w.apps.matches.text(), "1 of 2")
+
+    def test_active_preset_tracks_custom_settings_and_profiles(self):
+        w = self.window
+        self.connect(b"a device\nb device")
+        high = w.presets["High quality"]
+        self.assertTrue(w.presets["Balanced"].isChecked())
+        high.click()
+        high.click()
+        self.assertTrue(high.isChecked())
+        w.save_profile(w.device)
+        w.controls["fps"].setCurrentText("90")
+        self.assertFalse(any(btn.isChecked() for btn in w.presets.values()))
+        w.picker.setCurrentIndex(1)
+        self.assertTrue(w.presets["Balanced"].isChecked())
+        w.picker.setCurrentIndex(0)
+        self.assertTrue(high.isChecked())
+
+    def test_motion_never_delays_state_or_queues_old_destinations(self):
+        w = self.window
+        w.show()
+        self.app.processEvents()
+        switch = w.controls["mute"]
+        with patch.object(w, "animate_controls", return_value=True):
+            switch.click()
+            self.assertTrue(w.options()["mute"])
+            switch.motion.setCurrentTime(50)
+            self.assertTrue(0 < switch.position < 1)
+            switch.click()
+            self.assertFalse(w.options()["mute"])
+            w.go("Wireless")
+            w.slide.setCurrentTime(50)
+            w.go("Replay")
+            self.assertEqual(w.heading.text(), "Replay")
+        w.reduced.setChecked(True)
+        self.assertTrue(w.settings.value("reduceMotion", type=bool))
+        self.assertEqual(switch.position, 0)
+        w.go("Mirror")
+        self.assertEqual(w.slide.state(), w.slide.State.Stopped)
+        self.assertAlmostEqual(
+            w.marker.geometry().center().y(), w.nav["Mirror"][1].geometry().center().y(), delta=1
+        )
+        QTest.keyClick(switch, Qt.Key.Key_Space)
+        self.assertEqual(switch.position, 1)
+
+    def test_mouse_wheel_accumulates_and_touchpad_stays_native(self):
+        w = self.window
+        w.show()
+        w.go("Files")
+        view = w.storage.items
+        view.addItems([str(i) for i in range(300)])
+        self.app.processEvents()
+        motion = w.storage.scroll.motion
+
+        def wheel(y, pixel=0):
+            event = QWheelEvent(
+                QPointF(10, 10),
+                QPointF(10, 10),
+                QPoint(0, pixel),
+                QPoint(0, y),
+                Qt.MouseButton.NoButton,
+                Qt.KeyboardModifier.NoModifier,
+                Qt.ScrollPhase.NoScrollPhase,
+                False,
+            )
+            self.app.sendEvent(view.viewport(), event)
+
+        with patch.object(w, "animate_controls", return_value=True):
+            wheel(-120)
+            first = motion.endValue()
+            self.assertGreater(first, 0)
+            wheel(-120)
+            self.assertEqual(motion.endValue(), 2 * first)
+            motion.setCurrentTime(70)
+            value = view.verticalScrollBar().value()
+            wheel(120)
+            self.assertLess(motion.endValue(), value)
+            wheel(-120, -4)
+            self.assertEqual(motion.state(), motion.State.Stopped)
+        w.reduced.setChecked(True)
+        wheel(-120)
+        self.assertEqual(motion.state(), motion.State.Stopped)
 
     def test_select(self):
         w = self.window
@@ -108,7 +239,7 @@ class DesktopTests(unittest.TestCase):
             orientation_done(True, b"mCurrentOrientation=0", "")
             job.assert_not_called()
         self.assertEqual(w.storage.items.count(), 0)
-        self.assertEqual(w.apps.items.count(), 0)
+        self.assertEqual(w.apps.items.model().rowCount(), 0)
         self.assertFalse(w.storage.loaded)
 
     def test_retry_only_when_missing(self):
