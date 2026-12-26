@@ -14,6 +14,7 @@ from PyQt6.QtWidgets import QLineEdit, QListView, QStyle, QStyledItemDelegate, Q
 from .core import mirror_args, saved_mapping
 from .style import WheelScroll, label, list_hint
 
+FAVORITE_ORDER = Qt.ItemDataRole.UserRole + 3
 PACKAGE = r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+"
 
 
@@ -139,6 +140,8 @@ class Apps:
         self.results = QSortFilterProxyModel(self.items)
         self.results.setSourceModel(self.source)
         self.results.setFilterRole(Qt.ItemDataRole.UserRole + 1)
+        self.results.setSortRole(FAVORITE_ORDER)
+        self.results.sort(0)
         self.items.setModel(self.results)
         self.items.doubleClicked.connect(lambda _: self.launch(self.w.device))
         self.scroll = WheelScroll(self.items)
@@ -216,28 +219,35 @@ class Apps:
             else ("1 app" if total == 1 else f"{total} apps")
         )
 
+    def mark_favorite(self, item, package, favorite, rank):
+        name = self.listed[package]
+        item.setText(("★   " if favorite else "") + name + "     ·     " + package)
+        item.setData(("★  " if favorite else "") + name, Qt.ItemDataRole.UserRole + 2)
+        # Source rows stay alphabetical. Negative ranks put favorites first
+        # without changing the order of apps with identical labels.
+        item.setData(rank - len(self.listed) if favorite else rank, FAVORITE_ORDER)
+
     def render(self):
         previous = self.items.currentIndex().data(Qt.ItemDataRole.UserRole)
         self.source.clear()
         if not self.w.device:
             return
         favorites = set(self.favorites.get(self.w.device.serial, []))
-        for package, name in sorted(
-            self.listed.items(), key=lambda pair: (pair[0] not in favorites, pair[1].casefold())
-        ):
-            item = QStandardItem(
-                ("★   " if package in favorites else "") + name + "     ·     " + package
-            )
+        rows = []
+        selected = None
+        for package, name in sorted(self.listed.items(), key=lambda pair: pair[1].casefold()):
+            item = QStandardItem()
+            self.mark_favorite(item, package, package in favorites, len(rows))
             item.setData(package, Qt.ItemDataRole.UserRole)
             item.setData((name + " " + package).casefold(), Qt.ItemDataRole.UserRole + 1)
-            item.setData(
-                ("★  " if package in favorites else "") + name, Qt.ItemDataRole.UserRole + 2
-            )
             item.setToolTip(package)
-            self.source.appendRow(item)
+            rows.append(item)
             if package == previous:
-                self.items.setCurrentIndex(self.results.mapFromSource(item.index()))
+                selected = item
 
+        self.source.invisibleRootItem().appendRows(rows)
+        if selected is not None:
+            self.items.setCurrentIndex(self.results.mapFromSource(selected.index()))
         self.show_count()
 
     def selected(self):
@@ -265,7 +275,13 @@ class Apps:
             else:
                 favorites.append(package)
             self.w.settings.setValue("favorites", json.dumps(self.favorites))
-            self.render()
+            self.scroll.motion.stop()
+            index = self.results.mapToSource(self.items.currentIndex())
+            self.mark_favorite(
+                self.source.itemFromIndex(index), package, package in favorites, index.row()
+            )
+            self.items.scrollTo(self.items.currentIndex())
+            self.update_actions()
 
     def save(self, d):
         if package := self.selected():

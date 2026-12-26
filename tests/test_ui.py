@@ -174,6 +174,50 @@ class DesktopTests(unittest.TestCase):
             apps.launch(w.device)
             self.assertIn("--start-app=org.beta", launch.call_args.args[2])
 
+    def test_favorite_moves_one_app_without_resetting_filtered_results(self):
+        w = self.window
+        self.connect(b"a device")
+        a = w.apps
+        a.listed = {"org.alpha": "Clock", "org.beta": "Clock", "org.gamma": "Calculator"}
+        a.favorites["a"] = ["org.gamma"]
+        a.render()
+        a.search.setText("clock")
+        a.items.setCurrentIndex(a.results.index(1, 0))
+        self.assertEqual(a.selected(), "org.beta")
+        reset = Mock()
+        a.source.modelReset.connect(reset)
+        a.results.modelReset.connect(reset)
+        for position, action in [(0, "Unfavorite"), (1, "Favorite")]:
+            a.star.click()
+            reset.assert_not_called()
+            self.assertEqual(a.selected(), "org.beta")
+            self.assertEqual(a.items.currentIndex().row(), position)
+            self.assertEqual(a.star.text(), action)
+            self.assertEqual(a.items.currentIndex().data().startswith("★"), position == 0)
+            self.assertEqual(a.matches.text(), "2 of 3")
+        a.search.clear()
+        self.assertEqual(a.results.index(0, 0).data(Qt.ItemDataRole.UserRole), "org.gamma")
+        self.assertEqual(a.selected(), "org.beta")
+
+    def test_favorite_is_visible_after_moving_beyond_viewport(self):
+        w = self.window
+        self.connect(b"a device")
+        a = w.apps
+        a.listed = {f"org.app{i}": f"App {i:03}" for i in range(100)}
+        a.render()
+        w.show()
+        w.go("Apps")
+        self.app.processEvents()
+        a.items.setCurrentIndex(a.results.index(99, 0))
+        for row in (0, 99):
+            a.star.click()
+            self.app.processEvents()
+            self.assertEqual(a.selected(), "org.app99")
+            self.assertEqual(a.items.currentIndex().row(), row)
+            self.assertTrue(
+                a.items.viewport().rect().contains(a.items.visualRect(a.items.currentIndex()))
+            )
+
     def test_rapid_navigation_shares_app_request_until_device_changes(self):
         w = self.window
         self.connect(b"a device\nb device")

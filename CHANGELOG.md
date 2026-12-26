@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Marking an app as a favorite moves just that row and keeps it visible, even during a search.
+
 - Mirror offers USB setup and Wi-Fi pairing until a phone is ready. With one phone connected, start mirroring directly. With more than one, use the device picker.
 - Stream settings show pixels, frames per second and Mbps. Apps and Files now explain empty lists and enable actions as you select items.
 - Replay shows how much video is available for the selected clip length. Find the keyboard shortcuts in Setup.
