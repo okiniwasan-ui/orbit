@@ -559,7 +559,34 @@ class DesktopTests(unittest.TestCase):
         creator.preview.click()
         creator.studio.click()
         self.app.processEvents()
-        self.assertEqual(w.stack.currentWidget().horizontalScrollBar().maximum(), 0)
+        page = w.stack.currentWidget()
+
+        def check_fit():
+            from PyQt6.QtWidgets import QWidget
+
+            self.assertEqual(
+                page.horizontalScrollBar().maximum(),
+                0,
+                [
+                    (
+                        widget.objectName() or widget.accessibleName() or type(widget).__name__,
+                        widget.minimumSizeHint().width(),
+                        widget.width(),
+                    )
+                    for widget in page.widget().findChildren(QWidget)
+                    if widget.isVisible()
+                ],
+            )
+
+        check_fit()
+        self.assertGreater(creator.rate.y(), creator.long_side.y())
+        w.resize(1180, 720)
+        self.app.processEvents()
+        self.assertEqual(creator.rate.y(), creator.long_side.y())
+        self.assertEqual(creator.rate.value(), 120)
+        w.resize(800, 580)
+        self.app.processEvents()
+        check_fit()
         with patch.object(w, "launch") as launch:
             w.storage.record_btn.click()
             args = launch.call_args.args[2]
@@ -583,7 +610,7 @@ class DesktopTests(unittest.TestCase):
         w = self.window
         creator = self.open_creator()
         creator.rate.setValue(120)
-        creator.size.setValue(2400)
+        creator.long_side.setValue(2400)
         self.assertEqual(w.replay.stream_options()["rate"], "6M")
         w.replay.quality.click()
         with patch("orbit.replay.shutil.disk_usage") as usage:

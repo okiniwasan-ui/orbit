@@ -5,10 +5,13 @@ import tempfile
 import time
 from pathlib import Path
 
-from PyQt6.QtCore import QProcess, QTimer
+from PyQt6.QtCore import QProcess, Qt, QTimer
 from PyQt6.QtWidgets import (
+    QBoxLayout,
     QCheckBox,
+    QComboBox,
     QGridLayout,
+    QHBoxLayout,
     QLineEdit,
     QMessageBox,
     QSpinBox,
@@ -50,38 +53,43 @@ class Creator(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(12)
-        self.size = Dimension()
-        self.size.setRange(0, 8192)
-        self.size.setSingleStep(8)
-        self.size.setToolTip("0 for Native, or type a longest side from 320 to 8192 px")
-        self.size.setSpecialValueText("Native")
-        self.size.setSuffix(" px")
+        self.long_side = Dimension()
+        self.long_side.setRange(0, 8192)
+        self.long_side.setSingleStep(8)
+        self.long_side.setToolTip("0 for Native, or type a longest side from 320 to 8192 px")
+        self.long_side.setSpecialValueText("Native")
+        self.long_side.setSuffix(" px")
         self.rate = QSpinBox()
         self.rate.setRange(1, 120)
         self.rate.setSuffix(" Mbps")
         self.rate.setValue(40)
-        for value in (self.size, self.rate):
+        for value in (self.long_side, self.rate):
             value.setButtonSymbols(QSpinBox.ButtonSymbols.PlusMinus)
         self.fps = Choice()
         for value in (60, 90, 120, 30, 0):
             self.fps.addItem(f"{value} fps" if value else "Unlimited", value)
         self.format = Choice()
         self.format.addItems(["MKV", "MP4"])
-        grid = QGridLayout()
-        grid.setSpacing(9)
-        layout.addLayout(grid)
+        # Start narrow so a scroll area can shrink before the first resize.
+        self.quality = QBoxLayout(QBoxLayout.Direction.TopToBottom)
+        self.quality.setSpacing(10)
+        layout.addLayout(self.quality)
         for i, (title, control) in enumerate(
             [
-                ("Longest side", self.size),
+                ("Longest side", self.long_side),
                 ("Frame limit", self.fps),
                 ("Target rate", self.rate),
                 ("Format", self.format),
             ]
         ):
+            if i % 2 == 0:
+                grid = QGridLayout()
+                grid.setSpacing(9)
+                self.quality.addLayout(grid, 1)
             control.setAccessibleName(title)
-            grid.addWidget(label(title, "caption"), 0, i)
-            grid.addWidget(control, 1, i)
-            grid.setColumnStretch(i, 1)
+            grid.addWidget(label(title, "caption"), 0, i % 2)
+            grid.addWidget(control, 1, i % 2)
+            grid.setColumnStretch(i % 2, 1)
 
         self.preview = QCheckBox("Video preview")
         self.preview.setChecked(True)
@@ -90,7 +98,15 @@ class Creator(QWidget):
         self.phone.toggled.connect(self.summary)
         self.studio = QCheckBox("PC studio")
         self.estimate = label("", "kicker")
-        row(layout, self.preview, self.phone, self.studio, None, self.estimate)
+        self.estimate.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.toggles = QBoxLayout(QBoxLayout.Direction.TopToBottom)
+        layout.addLayout(self.toggles)
+        for left, right in ((self.preview, self.phone), (self.studio, self.estimate)):
+            pair = QHBoxLayout()
+            pair.setSpacing(9)
+            pair.addWidget(left, 1)
+            pair.addWidget(right, 1)
+            self.toggles.addLayout(pair, 1)
         self.hint = label("", "caption", True)
         layout.addWidget(self.hint)
         self.rate.valueChanged.connect(self.summary)
@@ -106,15 +122,18 @@ class Creator(QWidget):
         tools.setSpacing(10)
         self.encoder = Choice()
         self.encoder.setAccessibleName("PC export encoder")
+        self.encoder.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.encoder.setMinimumContentsLength(10)
         for name, codec in ENCODERS.items():
             self.encoder.addItem(name, codec)
         row(
             tools,
             label("Export"),
             self.encoder,
-            None,
             button("Locate FFmpeg", lambda: self.w.pick_tool("ffmpeg")),
-        )
+        ).setStretch(1, 1)
         self.mic = QCheckBox("PC mic")
         self.camera = QCheckBox("Webcam")
         self.voice = QLineEdit()
@@ -131,7 +150,7 @@ class Creator(QWidget):
             field.setEnabled(False)
             toggle.toggled.connect(field.setEnabled)
             row(tools, toggle, field)
-        self.mix = QCheckBox("Add a mix alongside the separate audio tracks")
+        self.mix = QCheckBox("Keep separate tracks and add a mix")
         self.mix.setEnabled(False)
         self.mic.toggled.connect(self.mix.setEnabled)
         tools.addWidget(self.mix)
@@ -142,6 +161,22 @@ class Creator(QWidget):
                 True,
             )
         )
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        # Base the breakpoint on the actual font and control widths. Reflow
+        # the existing widgets so focus, text selection and tab order survive.
+        # A wide minimum size can exceed the viewport while shrinking.
+        available = min(event.size().width(), self.w.stack.width() - 52)
+        for group in (self.quality, self.toggles):
+            needed = max(group.itemAt(i).minimumSize().width() for i in (0, 1)) * 2
+            direction = (
+                QBoxLayout.Direction.LeftToRight
+                if available >= max(600, needed + group.spacing())
+                else QBoxLayout.Direction.TopToBottom
+            )
+            if group.direction() != direction:
+                group.setDirection(direction)
 
     def summary(self):
         self.estimate.setText(f"≈ {self.rate.value() * 7.5:.0f} MB/min")
@@ -164,7 +199,7 @@ class Creator(QWidget):
         plan = Recording(
             self.storage.output("." + self.format.currentText().lower()),
             self.rate.value(),
-            self.size.value(),
+            self.long_side.value(),
             self.fps.currentData(),
             self.preview.isChecked(),
             mic=self.voice.text().strip() if mic else "",

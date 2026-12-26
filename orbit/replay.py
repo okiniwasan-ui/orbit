@@ -107,7 +107,7 @@ class Replay:
         }
         if self.quality.isChecked():
             creator = self.w.storage.creator
-            size = creator.size.value()
+            size = creator.long_side.value()
             if size and size < 320:
                 raise ValueError("Choose Native or at least 320 px in Capture.")
             # Allow for 68 two-second segments and keyframe variation at high bit rates.
