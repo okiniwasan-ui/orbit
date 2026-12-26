@@ -7,7 +7,7 @@ from PyQt6.QtGui import QPixmap
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QRubberBand, QVBoxLayout
 
 from .core import mirror_args
-from .style import label
+from .style import divider, label
 
 
 def crop_spec(x, y, width, height, rotated):
@@ -28,7 +28,8 @@ class Selection(QLabel):
         super().__init__()
         self.changed = changed
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.setStyleSheet("background:#0b0c10;border-radius:10px;")
+        self.setStyleSheet("background:#10131c;color:#abb2c7;border-radius:14px;")
+        self.setAccessibleName("Phone preview")
         self.setFixedSize(320, 410)
         self.setCursor(Qt.CursorShape.CrossCursor)
         self.band = QRubberBand(QRubberBand.Shape.Rectangle, self)
@@ -40,7 +41,7 @@ class Selection(QLabel):
         self.source = pix
         if pix is None:
             self.clear()
-            self.setText("No preview")
+            self.setText("Preview appears here")
             return
         view = pix.scaled(
             self.size(),
@@ -105,21 +106,22 @@ class Widgets:
         controls.setSpacing(15)
         line.addLayout(controls, 1)
         controls.addStretch()
-        controls.addWidget(label("Pin a live region", "subtitle", True))
         controls.addWidget(
             label(
-                "1   Open a timer or controls on your phone.\n\n2   Get a preview and drag across the part you want to pin.",
+                "Open a timer or controls on your phone. Get a preview, then drag over the area to keep on top.",
                 "caption",
                 True,
             )
         )
         controls.addWidget(self.w.needs_device("Get preview", self.capture))
-        self.details = label("", "caption", True)
+        controls.addWidget(divider())
+        self.details = label("", "kicker", True)
         controls.addWidget(self.details)
-        controls.addWidget(self.w.needs_device("Pin live widget", self.pin, True))
+        self.pin_btn = self.w.needs_device("Pin live widget", self.pin, True)
+        controls.addWidget(self.pin_btn)
         controls.addWidget(
             label(
-                "This mirrors screen coordinates. Changing apps or rotating the phone changes what’s visible. The preview stays in memory only.",
+                "Switching apps or rotating your phone changes what the widget shows. The preview stays in memory.",
                 "caption",
                 True,
             )
@@ -145,6 +147,11 @@ class Widgets:
             except ValueError as exc:
                 self.details.setText(str(exc))
 
+        self.update_pin()
+
+    def update_pin(self):
+        self.pin_btn.setEnabled(bool(self.spec and self.w.device and self.w.device.ready))
+
     def capture(self, d):
         self.reset()
         token = self.generation
@@ -157,7 +164,7 @@ class Widgets:
                 self.w.say(err or "Could not load preview.", True)
                 return
             self.preview.load(image)
-            self.w.say("Drag on the preview to pick a region.")
+            self.details.setText("Drag to select an area.")
 
         def info(ok, out, err):
             if token != self.generation:

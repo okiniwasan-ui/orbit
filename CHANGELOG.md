@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Mirror offers USB setup and Wi-Fi pairing until a phone is ready. With one phone connected, start mirroring directly. With more than one, use the device picker.
+- Stream settings show pixels, frames per second and Mbps. Apps and Files now explain empty lists and enable actions as you select items.
+- Replay shows how much video is available for the selected clip length. Find the keyboard shortcuts in Setup.
+
 - Apps filters the current list as you type. Reloading keeps your search, and switching tabs during a scan reuses the same request.
 - The Mirror page highlights the preset that matches your size, frame limit and bit rate. Custom combinations leave all three presets unselected.
 - Navigation, switches and mouse-wheel scrolling in Apps and Files now ease into place. Choose **Setup → Reduce motion** to turn these animations off.

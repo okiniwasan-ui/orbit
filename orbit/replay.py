@@ -9,9 +9,10 @@ from uuid import uuid4
 
 from PyQt6.QtCore import QTimer
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket
+from PyQt6.QtWidgets import QProgressBar
 
 from .core import mirror_args
-from .style import button, label
+from .style import button, divider, label
 
 
 def segments(manifest, seconds):
@@ -48,30 +49,38 @@ class Replay:
         from .ui import Choice, card, row
 
         box = card(layout)
-        box.addWidget(label("Instant replay", "subtitle"))
+        box.setSpacing(18)
+        self.duration = Choice()
+        self.duration.setAccessibleName("Clip length")
+        for seconds in (30, 60, 120):
+            self.duration.addItem(f"Last {seconds} seconds", seconds)
+        self.begin = self.w.needs_device("Start replay mirror", self.start, True)
+        self.stop_btn = button("Stop replay", self.stop)
+        self.stop_btn.hide()
+        row(box, self.duration, self.begin, self.stop_btn)
         box.addWidget(
             label(
-                "Open a mirror that keeps recent video in temporary local files. Save a clip after something happens. Replay is silent and requires FFmpeg.",
-                "",
+                "Replay keeps a rolling video on this computer without sound. Save a clip before closing the mirror.",
+                "caption",
                 True,
             )
         )
-        self.duration = Choice()
-        for seconds in (30, 60, 120):
-            self.duration.addItem(f"Last {seconds} seconds", seconds)
-        row(box, self.duration, self.w.needs_device("Start replay mirror", self.start, True))
+        box.addWidget(divider())
         self.indicator = label("Replay is off", "kicker", True)
         box.addWidget(self.indicator)
+        self.buffer = QProgressBar()
+        self.buffer.setAccessibleName("Recent video available")
+        self.buffer.setTextVisible(False)
+        self.buffer.setFixedHeight(6)
+        self.buffer.setValue(0)
+        box.addWidget(self.buffer)
+        self.duration.currentIndexChanged.connect(self.update_length)
         self.save = button("Save recent clip", self.export, True)
-        self.stop_btn = button("Stop replay", self.stop)
-        self.stop_btn.setEnabled(False)
         self.save.setEnabled(False)
-        row(
-            box, self.save, self.stop_btn, None, button("Open captures", self.w.storage.open_folder)
-        )
+        row(box, self.save, None, button("Open captures", self.w.storage.open_folder))
         box.addWidget(
             label(
-                "Clips end at the latest completed segment. Length depends on device keyframes and screen activity. Closing this mirror clears unsaved segments. An unexpected crash may leave temporary files behind.",
+                "Clips end at the last complete segment. A crash may leave temporary files on disk.",
                 "caption",
                 True,
             )
@@ -85,12 +94,16 @@ class Replay:
             return [], 0
         return segments(data, self.duration.currentData())
 
+    def update_length(self):
+        if self.folder and self.timer.isActive():
+            self.progress()
+
     def progress(self):
         names, time = self.read()
+        self.buffer.setMaximum(self.duration.currentData())
+        self.buffer.setValue(min(self.buffer.maximum(), round(time)))
         self.indicator.setText(
-            f"{self.model}    /    {time:.0f}s ready"
-            if names
-            else f"{self.model}    /    Waiting for video…"
+            f"{self.model} · {time:.0f} s ready" if names else f"{self.model} · Waiting for video…"
         )
         self.save.setEnabled(bool(names) and not self.exporting)
 
@@ -160,6 +173,9 @@ class Replay:
             self.close()
             self.w.say("FFmpeg failed to start.", True)
             return
+        self.indicator.setText(f"{self.model} · Waiting for video…")
+        self.begin.hide()
+        self.stop_btn.show()
         self.stop_btn.setEnabled(True)
         self.timer.start(750)
         args = mirror_args(
@@ -231,11 +247,13 @@ class Replay:
             self.w.say(exc, True)
             return
         self.exporting = True
+        self.save.setText("Saving…")
         self.save.setEnabled(False)
         path = self.w.storage.output("-replay.mkv")
 
         def complete(ok, out, err):
             self.exporting = False
+            self.save.setText("Save recent clip")
             self.w.say("Saved " + path.name if ok else err, not ok)
             if not self.process:
                 self.close()
@@ -272,7 +290,9 @@ class Replay:
     def close(self):
         self.timer.stop()
         self.save.setEnabled(False)
-        self.stop_btn.setEnabled(False)
+        self.stop_btn.hide()
+        self.begin.show()
+        self.buffer.setValue(0)
         self.indicator.setText("Replay is off")
         if self.server:
             self.server.close()

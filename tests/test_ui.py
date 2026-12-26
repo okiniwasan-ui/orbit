@@ -43,6 +43,111 @@ class DesktopTests(unittest.TestCase):
         with patch.object(self.window, "job", side_effect=fake):
             self.window.refresh()
 
+    def test_mirror_offers_setup_until_phone_is_ready(self):
+        w = self.window
+        w.show()
+        self.app.processEvents()
+        self.assertTrue(w.guide.isVisible())
+        self.assertTrue(w.wifi.isVisible())
+        self.assertFalse(w.start.isVisible())
+        w.wifi.click()
+        self.assertEqual(w.heading.text(), "Wireless")
+        w.go("Mirror")
+        self.connect(b"a unauthorized")
+        self.assertTrue(w.hint.isVisible())
+        self.assertFalse(w.start.isEnabled())
+        self.connect(b"a device model:Phone")
+        self.assertTrue(w.start.isVisible())
+        self.assertFalse(w.guide.isVisible())
+        self.assertFalse(w.picker.isVisible())
+        self.connect(b"a device model:Phone\nb device model:Tablet")
+        self.assertTrue(w.picker.isVisible())
+        w.picker.setCurrentIndex(1)
+        self.assertEqual(w.model.text(), "Tablet")
+        self.connect(b"")
+        self.assertFalse(w.start.isVisible())
+        self.assertTrue(w.guide.isVisible())
+
+    def test_display_units_stay_out_of_mirror_flags(self):
+        w = self.window
+        self.connect(b"a device")
+        w.preset("High quality")
+        self.assertEqual(w.controls["rate"].currentText(), "16 Mbps")
+        self.assertEqual(w.controls["size"].currentText(), "2560 px")
+        with patch.object(w, "launch") as launch:
+            w.start.click()
+        args = launch.call_args.args[2]
+        for flag in (
+            "--max-size=2560",
+            "--max-fps=60",
+            "--video-bit-rate=16M",
+            "--video-codec=h264",
+        ):
+            self.assertIn(flag, args)
+        w.controls["size"].setCurrentText("Original")
+        w.controls["fps"].setCurrentText("Unlimited")
+        self.assertIsNone(w.options()["size"])
+        self.assertIsNone(w.options()["fps"])
+        self.assertFalse(any(btn.isChecked() for btn in w.presets.values()))
+
+    def test_app_and_widget_actions_require_a_selection(self):
+        w = self.window
+        self.connect(b"a device")
+        a = w.apps
+        a.listed = {"org.alpha": "Alpha"}
+        a.render()
+        self.assertFalse(a.open.isEnabled())
+        a.items.setCurrentIndex(a.results.index(0, 0))
+        self.assertTrue(a.open.isEnabled())
+        a.star.click()
+        self.assertEqual(a.star.text(), "Unfavorite")
+        a.search.setText("Other")
+        self.assertFalse(a.open.isEnabled())
+        self.assertFalse(a.shortcut.isEnabled())
+        self.assertFalse(w.widgets.pin_btn.isEnabled())
+        w.widgets.rotated = False
+        w.widgets.selection((0, 0, 100, 120))
+        self.assertTrue(w.widgets.pin_btn.isEnabled())
+        self.connect(b"b device")
+        self.assertFalse(w.widgets.pin_btn.isEnabled())
+
+    def test_file_actions_only_enable_when_ready(self):
+        self.connect(b"a device")
+        w = self.window
+        files = w.storage
+        with patch.object(w, "job") as job:
+            files.reload(w.device)
+            self.assertFalse(files.upload_btn.isEnabled())
+            job.call_args.args[2](True, b"dPictures\0fnote.txt\0", "")
+            self.assertTrue(files.upload_btn.isEnabled())
+            files.items.setCurrentRow(0)
+            self.assertFalse(files.download_btn.isEnabled())
+            files.items.setCurrentRow(1)
+            self.assertTrue(files.download_btn.isEnabled())
+            files.send(w.device, ["pull"], lambda ok, err: None)
+            self.assertFalse(files.download_btn.isEnabled())
+            self.assertFalse(files.upload_btn.isEnabled())
+            job.call_args.args[2](True, b"", "")
+            self.assertTrue(files.download_btn.isEnabled())
+        self.connect(b"")
+        self.assertFalse(files.upload_btn.isEnabled())
+
+    def test_replay_bar_shows_available_video_and_resets(self):
+        r = self.window.replay
+        r.model = "Demo"
+        r.folder = tempfile.TemporaryDirectory()
+        try:
+            Path(r.folder.name, "index.csv").write_text("part001.mkv,0,8\npart002.mkv,8,16\n")
+            r.timer.start(750)
+            r.duration.setCurrentIndex(1)
+            self.assertEqual(r.buffer.maximum(), 60)
+            self.assertEqual(r.buffer.value(), 16)
+            self.assertTrue(r.save.isEnabled())
+        finally:
+            r.close()
+        self.assertFalse(r.save.isEnabled())
+        self.assertEqual(r.buffer.value(), 0)
+
     def test_live_filter_and_favorite_keep_package_identity(self):
         w = self.window
         self.connect(b"a device")
@@ -101,7 +206,7 @@ class DesktopTests(unittest.TestCase):
         high.click()
         self.assertTrue(high.isChecked())
         w.save_profile(w.device)
-        w.controls["fps"].setCurrentText("90")
+        w.controls["fps"].setCurrentText("90 fps")
         self.assertFalse(any(btn.isChecked() for btn in w.presets.values()))
         w.picker.setCurrentIndex(1)
         self.assertTrue(w.presets["Balanced"].isChecked())

@@ -17,7 +17,7 @@ from PyQt6.QtCore import (
     Qt,
     QTimer,
 )
-from PyQt6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPen, QShortcut
+from PyQt6.QtGui import QColor, QFontDatabase, QIcon, QKeySequence, QPainter, QPen, QShortcut
 from PyQt6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -30,6 +30,7 @@ from PyQt6.QtWidgets import (
     QLineEdit,
     QMainWindow,
     QMessageBox,
+    QScrollArea,
     QStackedWidget,
     QStyle,
     QVBoxLayout,
@@ -38,6 +39,7 @@ from PyQt6.QtWidgets import (
 
 from . import __version__
 from .apps import Apps
+from .banner import Banner
 from .core import (
     binary,
     bundled_tool,
@@ -49,7 +51,7 @@ from .core import (
 )
 from .replay import Replay
 from .storage import Storage
-from .style import THEME, Phone, Switch, button, label, logo, nav_icon
+from .style import THEME, Switch, button, divider, glyph, label, logo
 from .widgets import Widgets
 
 PRESETS = {
@@ -98,7 +100,7 @@ class Orbit(QMainWindow):
         super().__init__()
         self.setWindowTitle("Orbit")
         self.setWindowIcon(QIcon(logo()))
-        self.resize(1010, 710)
+        self.resize(1040, 716)
         self.settings = settings if settings is not None else QSettings("OrbitAndroid", "Orbit")
         self.devices = []
         self.jobs = set()
@@ -118,7 +120,7 @@ class Orbit(QMainWindow):
         root.setSpacing(0)
         rail = QWidget()
         rail.setObjectName("rail")
-        rail.setFixedWidth(192)
+        rail.setFixedWidth(190)
         self.marker = QFrame(rail)
         self.marker.setObjectName("marker")
         self.marker.setFixedSize(4, 22)
@@ -127,8 +129,8 @@ class Orbit(QMainWindow):
         self.slide.setEasingCurve(QEasingCurve.Type.OutCubic)
         root.addWidget(rail)
         self.sidebar = QVBoxLayout(rail)
-        self.sidebar.setSpacing(6)
-        self.sidebar.setContentsMargins(15, 24, 15, 22)
+        self.sidebar.setSpacing(5)
+        self.sidebar.setContentsMargins(14, 25, 14, 22)
         icon = label("")
         icon.setPixmap(
             logo().scaled(
@@ -139,47 +141,71 @@ class Orbit(QMainWindow):
             )
         )
         row(self.sidebar, icon, label("Orbit", "brand"), None)
-        self.sidebar.addSpacing(25)
-        self.sidebar.addWidget(label("  WORKSPACE", "kicker"))
-        self.sidebar.addSpacing(8)
+        self.sidebar.addSpacing(27)
         body = QVBoxLayout()
         root.addLayout(body, 1)
-        body.setContentsMargins(28, 24, 28, 18)
-        body.setSpacing(17)
+        body.setContentsMargins(30, 25, 30, 10)
+        body.setSpacing(16)
         self.heading = label("", "heading")
         self.picker = Choice()
         self.picker.setAccessibleName("Android device")
-        self.picker.setMinimumWidth(270)
-        self.picker.setMaximumWidth(310)
+        self.picker.setObjectName("picker")
+        self.picker.setMinimumWidth(165)
+        self.picker.setMaximumWidth(245)
+        self.picker.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.picker.setMinimumContentsLength(18)
         self.picker.currentIndexChanged.connect(self.select)
-        row(body, self.heading, None, self.picker, button("Refresh", self.refresh))
+        refresh = button("", self.refresh)
+        refresh.setIcon(glyph("Refresh"))
+        refresh.setObjectName("square")
+        refresh.setAccessibleName("Refresh devices")
+        refresh.setToolTip(
+            "Refresh devices  ·  "
+            + QKeySequence("Ctrl+R").toString(QKeySequence.SequenceFormat.NativeText)
+        )
+        self.running = button("Sessions", self.show_sessions)
+        self.running.setIcon(glyph("Sessions", nav=True))
+        self.running.setIconSize(QSize(24, 17))
+        self.running.setObjectName("sessions")
+        row(body, self.heading, None, self.picker, refresh, self.running)
         self.stack = QStackedWidget()
+        self.stack.setMinimumWidth(540)
+        self.setMinimumHeight(580)
         body.addWidget(self.stack, 1)
         self.status = label("Looking for devices…", "notice", True)
-        self.status.setMinimumHeight(34)
+        self.status.setMinimumHeight(20)
+        self.status.setAccessibleName("Status")
         self.status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         body.addWidget(self.status)
         self.mirror_page()
         self.profiles = saved_mapping(self.settings, "profiles", dict)
-        self.profile_row.addWidget(self.needs_device("Save device profile", self.save_profile))
+        save = self.needs_device("Save device profile", self.save_profile)
+        save.setToolTip("Remember these settings for this device and connection")
+        save.setIcon(glyph("Save", nav=True))
+        save.setIconSize(QSize(24, 17))
+        self.profile_row.addWidget(save)
         self.retry_at = 0
         self.connecting = False
         self.add_page("Wireless", self.wireless)
+        self.sidebar.addSpacing(7)
+        self.sidebar.addWidget(divider())
+        self.sidebar.addSpacing(7)
         self.apps = Apps(self)
         self.storage = Storage(self)
         self.widgets = Widgets(self)
         self.replay = Replay(self)
         self.sidebar.addStretch()
-        self.running = button("Sessions  ·  0", self.show_sessions)
-        self.sidebar.addWidget(self.running)
-        self.sidebar.addSpacing(12)
+        self.sidebar.addWidget(divider())
+        self.sidebar.addSpacing(6)
         self.add_page("Setup", self.setup)
-        self.sidebar.addWidget(label("    Orbit   /   v" + __version__, "caption"))
+        self.sidebar.addWidget(label("    v" + __version__, "version"))
         self.go("Mirror")
         self.select()
         for keys, callback in [
             ("Ctrl+R", self.refresh),
-            ("Ctrl+M", self.actions[0].click),
+            ("Ctrl+M", self.start.click),
             ("Ctrl+Shift+P", self.stop_all),
             ("Ctrl+J", self.show_sessions),
         ]:
@@ -198,9 +224,18 @@ class Orbit(QMainWindow):
         layout = QVBoxLayout(page)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(15)
-        i = self.stack.addWidget(page)
+        # Short laptop screens and larger system text can exceed the available
+        # height. Leave list pages to scroll their own viewports.
+        if name in ("Apps", "Files"):
+            i = self.stack.addWidget(page)
+        else:
+            scroll = QScrollArea()
+            scroll.setFrameShape(QFrame.Shape.NoFrame)
+            scroll.setWidgetResizable(True)
+            scroll.setWidget(page)
+            i = self.stack.addWidget(scroll)
         tab = button(name, lambda: self.go(name))
-        tab.setIcon(nav_icon(name))
+        tab.setIcon(glyph(name, nav=True))
         tab.setIconSize(QSize(27, 20))
         tab.setToolTip(
             f"{name}  ·  "
@@ -244,6 +279,7 @@ class Orbit(QMainWindow):
         self.place_marker(self.nav[name][1], True)
         self.stack.setCurrentIndex(self.nav[name][0])
         self.heading.setText(name)
+        self.update_picker()
         if name == "Files" and self.device and self.device.ready:
             self.storage.reload(self.device)
         if name == "Apps" and self.device and self.device.ready and not self.apps.listed:
@@ -257,49 +293,63 @@ class Orbit(QMainWindow):
         return btn
 
     def setup(self, layout):
+        steps = card(layout)
+        steps.setSpacing(10)
+        steps.addWidget(label("Connect over USB", "subtitle"))
+        for i, text in enumerate(
+            [
+                "In Settings → About phone, tap Build number seven times.",
+                "Turn on USB debugging in Developer options. Connect a data cable.",
+                "Unlock your phone. Approve the prompt only if you trust this computer.",
+            ],
+            1,
+        ):
+            row(steps, label(str(i), "kicker"), label(text, "", True)).setStretch(1, 1)
         box = card(layout)
+        box.setSpacing(9)
         row(box, label("Local tools", "subtitle"), None, button("Use defaults", self.reset_tools))
         self.paths = {}
-        for key in self.tools:
+        for key, title in (("adb", "ADB"), ("scrcpy", "scrcpy"), ("ffmpeg", "FFmpeg")):
             self.paths[key] = label("", "caption")
             self.show_path(key)
-            row(
-                box,
-                self.paths[key],
-                None,
-                button("Locate " + key, lambda tool=key: self.pick_tool(tool)),
-            )
-        box.addWidget(
-            label(
-                "All tools are ready. Use Locate only if you want a different version."
-                if all(self.tools.values())
-                else "Locate any missing tools or reinstall the desktop package. FFmpeg is only needed for Replay.",
-                "caption",
-                True,
-            )
-        )
-        steps = card(layout)
-        steps.setSpacing(8)
+            locate = button("Locate", lambda tool=key: self.pick_tool(tool))
+            locate.setAccessibleName("Locate " + title)
+            locate.setToolTip("Choose the " + title + " executable")
+            tool_name = label(title)
+            tool_name.setFixedWidth(80)
+            row(box, tool_name, self.paths[key], None, locate)
+
+        footer = card(layout)
         self.reduced = QCheckBox("Reduce motion")
         self.reduced.setChecked(self.settings.value("reduceMotion", False, type=bool))
         self.reduced.toggled.connect(self.set_reduced)
-        steps.addWidget(label("Connect over USB", "subtitle"))
-        for text in [
-            "1   In Settings → About phone, tap Build number seven times to enable Developer options.",
-            "2   Enable USB debugging and plug in a data-capable cable.",
-            "3   Unlock the phone. Approve the debugging prompt only for a computer you trust.",
-            "4   Choose your phone above and open Mirror. Close the mirror window to end control.",
-        ]:
-            steps.addWidget(label(text, "", True))
-        steps.addWidget(
-            label(
-                "Orbit: Ctrl + M  Mirror    ·    Ctrl + J  Sessions    ·    Ctrl + Shift + P  Stop all\nMirror: Alt + F  Fullscreen    ·    Alt + H  Home    ·    Alt + B  Back",
-                "caption",
-                True,
-            )
-        )
-        steps.addWidget(self.reduced)
+        row(footer, self.reduced, None, button("Keyboard shortcuts", self.show_shortcuts))
         layout.addStretch()
+
+    def show_shortcuts(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Keyboard shortcuts")
+        layout = QVBoxLayout(dialog)
+        layout.setContentsMargins(24, 20, 24, 20)
+        layout.setSpacing(12)
+        for name, shortcuts in (
+            (
+                "Orbit",
+                [
+                    ("Start mirroring", "Ctrl+M"),
+                    ("Refresh devices", "Ctrl+R"),
+                    ("Sessions", "Ctrl+J"),
+                    ("Stop all sessions", "Ctrl+Shift+P"),
+                ],
+            ),
+            ("Mirror window", [("Full screen", "Alt+F"), ("Home", "Alt+H"), ("Back", "Alt+B")]),
+        ):
+            layout.addWidget(label(name, "subtitle"))
+            for title, keys in shortcuts:
+                key = QKeySequence(keys).toString(QKeySequence.SequenceFormat.NativeText)
+                row(layout, label(title), None, label(key, "kicker"))
+        row(layout, None, button("Close", dialog.accept))
+        dialog.exec()
 
     def set_reduced(self, enabled):
         self.settings.setValue("reduceMotion", enabled)
@@ -312,18 +362,13 @@ class Orbit(QMainWindow):
 
     def show_path(self, key):
         path = self.tools[key]
-        self.paths[key].setText(
-            f"{key}    ·    "
-            + (
-                (
-                    "Included with Orbit"
-                    if path == bundled_tool(key)
-                    else self.fontMetrics().elidedText(path, Qt.TextElideMode.ElideMiddle, 355)
-                )
-                if path
-                else "Missing from PATH"
-            )
-        )
+        if not path:
+            text = "Missing · needed for replay" if key == "ffmpeg" else "Missing"
+        elif path == bundled_tool(key):
+            text = "Included with Orbit"
+        else:
+            text = self.fontMetrics().elidedText(path, Qt.TextElideMode.ElideMiddle, 280)
+        self.paths[key].setText(text)
         self.paths[key].setToolTip(path or "")
 
     def pick_tool(self, key):
@@ -356,25 +401,39 @@ class Orbit(QMainWindow):
 
     def mirror_page(self):
         def build(layout):
-            hero = card(layout)
-            hero.parentWidget().setObjectName("hero")
-            line = row(hero)
+            banner = Banner()
+            layout.addWidget(banner)
+            self.banner = banner
+            banner.setMinimumHeight(182)
+            line = QHBoxLayout(banner)
+            line.setContentsMargins(24, 20, 20, 20)
             column = QVBoxLayout()
-            line.addLayout(column, 1)
-            self.connection = label("", "kicker")
+            column.setSpacing(6)
+            line.addLayout(column, 2)
+            line.addStretch(1)
             self.model = label("", "model", True)
-            self.hint = label("", "caption", True)
-            for w in (self.connection, self.model, self.hint):
-                column.addWidget(w)
-            column.addSpacing(4)
-            row(
-                column,
-                self.needs_device("Start mirroring", self.mirror, True),
-                button("Setup guide", lambda: self.go("Setup")),
-                None,
+            self.model.ensurePolished()
+            self.connection = label("", "online")
+            self.hint = label("", "hint", True)
+            column.addStretch()
+            column.addWidget(self.model)
+            column.addWidget(self.connection)
+            column.addWidget(self.hint)
+            column.addSpacing(12)
+            self.start = self.needs_device("Start mirroring", self.mirror, True)
+            self.start.setIcon(glyph("Play", "#15182b", nav=True))
+            self.start.setIconSize(QSize(23, 17))
+            self.start.setToolTip(
+                QKeySequence("Ctrl+M").toString(QKeySequence.SequenceFormat.NativeText)
             )
-            line.addWidget(Phone())
+            self.guide = button("USB setup", lambda: self.go("Setup"), True)
+            self.wifi = button("Use Wi-Fi", lambda: self.go("Wireless"))
+            row(column, self.start, self.guide, self.wifi, None)
+            column.addStretch()
             prefs = card(layout)
+            self.stream_panel = prefs
+            prefs.setContentsMargins(22, 18, 22, 18)
+            prefs.setSpacing(15)
             segments = QFrame()
             segments.setObjectName("segments")
             group = QHBoxLayout(segments)
@@ -387,66 +446,87 @@ class Orbit(QMainWindow):
                 option.setCheckable(True)
                 group.addWidget(option)
                 self.presets[name] = option
-            row(prefs, label("Stream settings", "subtitle"), None, segments)
+            row(prefs, label("Stream quality", "subtitle"), None, segments)
             grid = QGridLayout()
-            grid.setHorizontalSpacing(16)
+            grid.setHorizontalSpacing(12)
             grid.setVerticalSpacing(9)
             prefs.addLayout(grid)
             self.controls = {}
             for i, (key, title, values) in enumerate(
                 [
-                    ("size", "Longest edge", ["1920", "1280", "1024", "2560", "3840", "Original"]),
+                    ("size", "Longest side", ["1920", "1280", "1024", "2560", "3840", "Original"]),
                     ("fps", "Frame limit", ["60", "30", "90", "120", "Unlimited"]),
                     ("rate", "Bit rate", ["8M", "2M", "4M", "12M", "16M", "24M"]),
-                    ("codec", "Video codec", ["h264", "h265", "av1"]),
+                    ("codec", "Codec", ["h264", "h265", "av1"]),
                 ]
             ):
                 combo = Choice()
+                combo.setMinimumWidth(105)
                 for value in values:
-                    combo.addItem(value, None if value in ("Original", "Unlimited") else value)
+                    display = value
+                    if value.isdigit():
+                        display += " px" if key == "size" else " fps"
+                    elif key == "rate":
+                        display = value[:-1] + " Mbps"
+                    elif key == "codec":
+                        display = {"h264": "H.264", "h265": "H.265", "av1": "AV1"}[value]
+                    combo.addItem(display, None if value in ("Original", "Unlimited") else value)
                 combo.setAccessibleName(title)
                 grid.addWidget(label(title, "caption"), 0, i)
                 grid.addWidget(combo, 1, i)
                 self.controls[key] = combo
+                grid.setColumnStretch(i, 1)
             for key in ("size", "fps", "rate"):
                 self.controls[key].currentIndexChanged.connect(self.sync_presets)
             self.sync_presets()
+            prefs.addWidget(divider())
             toggles = QGridLayout()
-            toggles.setVerticalSpacing(10)
+            toggles.setHorizontalSpacing(40)
+            toggles.setVerticalSpacing(12)
+            toggles.setColumnStretch(0, 1)
+            toggles.setColumnStretch(1, 1)
             prefs.addLayout(toggles)
             for i, (key, title) in enumerate(
                 [
-                    ("mute", "Disable audio forwarding"),
+                    ("mute", "Mute mirror audio"),
                     ("top", "Always on top"),
-                    ("screen", "Turn phone screen off"),
-                    ("private", "Disable clipboard auto-sync"),
-                    ("pad", "Forward gamepad (UHID)"),
+                    ("screen", "Turn off phone screen"),
+                    ("private", "Block clipboard auto-sync"),
+                    ("pad", "Forward gamepad"),
                     ("readonly", "View-only mirror"),
                 ]
             ):
                 self.controls[key] = Switch(title)
                 toggles.addWidget(self.controls[key], i // 2, i % 2)
+            self.controls["pad"].setToolTip("Pass a controller through to Android using UHID")
+            self.controls["private"].setToolTip("Disable automatic clipboard sync in scrcpy")
             self.controls["private"].setChecked(True)
             self.controls["readonly"].toggled.connect(self.view_only)
+            prefs.addWidget(divider())
             self.profile_row = row(prefs, label("Changes apply to new sessions.", "caption"), None)
             layout.addStretch()
 
         self.add_page("Mirror", build)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        compact = self.height() < 700
+        self.banner.setMinimumHeight(150 if compact else 182)
+        self.stream_panel.setSpacing(11 if compact else 15)
 
     def view_only(self, enabled):
         for key in ("pad", "screen", "private"):
             self.controls[key].setEnabled(not enabled)
 
     def sync_presets(self):
-        values = tuple(self.controls[k].currentText() for k in ("size", "fps", "rate"))
+        values = tuple(self.controls[k].currentData() for k in ("size", "fps", "rate"))
         for name, option in self.presets.items():
             option.setChecked(PRESETS[name] == values)
 
     def preset(self, name):
         for key, value in zip(("size", "fps", "rate"), PRESETS[name]):
-            self.controls[key].setCurrentText(value)
+            self.controls[key].setCurrentIndex(self.controls[key].findData(value))
         self.sync_presets()
-        self.say(f"{name} · Applied size, frame rate and bit rate to new streams.")
 
     def options(self):
         return {
@@ -464,41 +544,57 @@ class Orbit(QMainWindow):
 
     def wireless(self, layout):
         box = card(layout)
-        box.addWidget(label("Wireless debugging  ·  Android 11+", "subtitle"))
+        row(box, label("Pair your phone", "subtitle"), None, label("Android 11+", "caption"))
         box.addWidget(
             label(
-                "On the same trusted Wi-Fi, enable Wireless debugging in Developer options. Open “Pair device with pairing code”.",
-                "",
+                "On the same trusted Wi-Fi, open Developer options → Wireless debugging → Pair device with pairing code.",
+                "caption",
                 True,
             )
         )
         self.host = QLineEdit()
-        self.host.setPlaceholderText("Phone IP  ·  192.168.1.15")
         self.pair_port = QLineEdit()
-        self.pair_port.setPlaceholderText("Pairing port")
         self.code = QLineEdit()
-        self.code.setPlaceholderText("6-digit code")
         self.code.setMaxLength(6)
         self.code.setEchoMode(QLineEdit.EchoMode.Password)
-        row(box, self.host, self.pair_port, self.code, button("Pair", self.pair))
+        fields = QGridLayout()
+        fields.setSpacing(10)
+        box.addLayout(fields)
+        for i, (field, title, example) in enumerate(
+            [
+                (self.host, "Phone IP address", "192.168.1.15"),
+                (self.pair_port, "Pairing port", "Port"),
+                (self.code, "Pairing code", "6 digits"),
+            ]
+        ):
+            field.setPlaceholderText(example)
+            field.setAccessibleName(title)
+            fields.addWidget(label(title, "caption"), 0, i)
+            fields.addWidget(field, 1, i)
+        fields.setColumnStretch(0, 3)
+        fields.setColumnStretch(1, 2)
+        fields.setColumnStretch(2, 2)
+        fields.addWidget(button("Pair", self.pair), 1, 3)
         box = card(layout)
-        box.addWidget(label("Connect a paired device", "subtitle"))
+        box.addWidget(label("Connection port", "subtitle"))
         box.addWidget(
             label(
-                "Use the same IP above and the connection port on the main Wireless debugging screen. This is usually different from the pairing port.",
+                "Keep the IP address above. Use the port on the main Wireless debugging screen. It usually differs from the pairing port.",
                 "caption",
                 True,
             )
         )
         self.port = QLineEdit()
-        self.port.setPlaceholderText("Connection port")
+        self.port.setPlaceholderText("Port")
+        self.port.setAccessibleName("Connection port")
         row(
             box,
             self.port,
             button("Connect", self.connect_wifi, True),
             button("Disconnect", self.disconnect_wifi),
         )
-        self.remember = QCheckBox("Remember this address and retry while Orbit is open")
+        box.addWidget(divider())
+        self.remember = QCheckBox("Remember this address and reconnect while Orbit is open")
         box.addWidget(self.remember)
         self.saved = self.settings.value("wireless", "")
         if self.saved:
@@ -509,7 +605,7 @@ class Orbit(QMainWindow):
         self.remember.toggled.connect(lambda enabled: None if enabled else self.forget())
         box.addWidget(
             label(
-                "Only successful connections can be remembered. Retry restores the ADB connection; start the mirror yourself. If the port changes, update it here.",
+                "Reconnecting won’t start a mirror. Update the port here if it changes.",
                 "caption",
                 True,
             )
@@ -678,15 +774,16 @@ class Orbit(QMainWindow):
             self.picker.setEnabled(bool(devices))
             self.picker.setCurrentIndex(max(0, self.picker.findData(self.last)))
             self.picker.blockSignals(False)
-            self.select()
             if ok:
-                self.say(
-                    f"{len(devices)} connected"
-                    if devices
-                    else "Waiting for Android  ·  Automatically checks every 3 seconds"
-                )
+                self.say("")
+            self.select()
 
         self.job("adb", ["devices", "-l"], updated, 6000)
+
+    def update_picker(self):
+        # Mirror already identifies the current device. Show the switcher there
+        # only when there is a real choice.
+        self.picker.setVisible(len(self.devices) > 1 or self.heading.text() != "Mirror")
 
     def select(self):
         i = self.picker.currentIndex()
@@ -704,25 +801,40 @@ class Orbit(QMainWindow):
             self.settings.setValue("last", d.serial)
         for btn in self.actions:
             btn.setEnabled(bool(d and d.ready))
-        self.connection.setObjectName("online" if d and d.ready else "kicker")
-        self.connection.style().unpolish(self.connection)
-        self.connection.style().polish(self.connection)
-        self.connection.setText(
-            f"{d.transport.upper()}   /   {'CONNECTED' if d.ready else d.state.upper()}"
+        self.storage.update_actions()
+        self.apps.update_actions()
+        self.widgets.update_pin()
+        self.update_picker()
+        ready = bool(d and d.ready)
+        self.start.setVisible(ready)
+        self.guide.setVisible(not ready)
+        self.wifi.setVisible(not ready)
+        # Device names can be long unbroken ADB identifiers.
+        self.model.setText(
+            self.model.fontMetrics().elidedText(d.model, Qt.TextElideMode.ElideMiddle, 304)
             if d
-            else "GET STARTED"
+            else "Connect your phone"
         )
-        self.model.setText(d.model if d else "Connect your Android device")
-        hints = {
-            "unauthorized": "Unlock your phone and approve the USB debugging prompt.",
-            "no": "Check your user’s USB device permissions and udev rules.",
-            "device": d.serial if d else "",
-        }
-        self.hint.setText(
-            hints.get(d.state, "Device unavailable. Reconnect it and unlock the screen.")
-            if d
-            else "Enable USB debugging and connect a data cable. Your phone will appear here."
-        )
+        self.model.setToolTip(f"Device: {d.model} · {d.serial}" if d else "")
+        self.connection.setVisible(ready)
+        self.hint.setVisible(not ready)
+        if ready:
+            self.connection.setText(
+                f"●  Connected via {d.transport}"
+                if d.transport != "Emulator"
+                else "●  Emulator connected"
+            )
+        elif d:
+            hints = {
+                "unauthorized": "Unlock your phone. Allow debugging only if you trust this computer.",
+                "recovery": "Restart Android to leave recovery mode.",
+                "no": "Check USB permissions and udev rules on this computer.",
+            }
+            self.hint.setText(
+                hints.get(d.state, "Device offline. Unlock your phone and reconnect.")
+            )
+        else:
+            self.hint.setText("Enable USB debugging and connect a data cable.")
         if previous != d:
             self.storage.reset()
             self.apps.reset()
@@ -754,7 +866,9 @@ class Orbit(QMainWindow):
                 return
             read()
             self.sessions.pop(proc)
-            self.running.setText(f"Sessions  ·  {len(self.sessions)}")
+            self.running.setText(
+                f"Sessions  ·  {len(self.sessions)}" if self.sessions else "Sessions"
+            )
             if code and not proc.property("stopping"):
                 self.say(log.decode(errors="replace").strip() or proc.errorString(), True)
             else:
@@ -839,6 +953,14 @@ class Orbit(QMainWindow):
 def application():
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
+    # Use locally installed faces only. Keep the desktop default as a fallback.
+    font = app.font()
+    available = set(QFontDatabase.families())
+    for family in ("Inter", "Segoe UI Variable Text", "Segoe UI", "SF Pro Text", "Noto Sans"):
+        if family in available:
+            font.setFamily(family)
+            app.setFont(font)
+            break
     app.setStyleSheet(THEME)
     return app
 

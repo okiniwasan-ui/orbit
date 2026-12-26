@@ -11,7 +11,7 @@ from PyQt6.QtGui import QDesktopServices, QImage
 from PyQt6.QtWidgets import QFileDialog, QListWidget, QListWidgetItem, QMessageBox, QProgressBar
 
 from .core import mirror_args
-from .style import WheelScroll, button, label
+from .style import WheelScroll, button, glyph, illustrated, label, list_hint
 
 ROOT = PurePosixPath("/sdcard")
 DATA = Qt.ItemDataRole.UserRole
@@ -82,6 +82,8 @@ class Storage:
         )
         self.items = DropList()
         self.items.setUniformItemSizes(True)
+        self.items.setAccessibleName("Shared storage")
+        self.hint = list_hint(self.items, "Files")
         self.items.on_file = lambda file: self.upload(self.w.device, file)
         self.items.setAcceptDrops(True)
         self.items.itemDoubleClicked.connect(self.open_item)
@@ -92,13 +94,21 @@ class Storage:
         self.transfer.setFixedHeight(5)
         self.transfer.hide()
         layout.addWidget(self.transfer)
+        self.download_btn = self.w.needs_device("Download", self.download)
+        self.upload_btn = self.w.needs_device("Upload file", self.upload, True)
+        self.items.currentItemChanged.connect(self.update_actions)
         row(
             layout,
-            label("Open folders with a double-click or drop a file here.", "caption", True),
-            None,
-            self.w.needs_device("Download", self.download),
-            self.w.needs_device("Upload file", self.upload, True),
-        )
+            label("Double-click to open or drop a file here.", "caption", True),
+            self.download_btn,
+            self.upload_btn,
+        ).setStretch(0, 1)
+
+    def update_actions(self):
+        available = self.loaded and self.transfer.isHidden()
+        item = self.items.currentItem()
+        self.upload_btn.setEnabled(available)
+        self.download_btn.setEnabled(bool(available and item and not item.data(DATA)[0]))
 
     def reset(self):
         self.generation += 1
@@ -106,6 +116,8 @@ class Storage:
         self.loaded = False
         self.breadcrumb.setText(str(ROOT))
         self.items.clear()
+        self.hint("Connect a phone to browse shared storage.")
+        self.update_actions()
 
     def up(self, d):
         if self.path != ROOT:
@@ -127,26 +139,35 @@ class Storage:
         self.loaded = False
         self.breadcrumb.setText(str(self.path))
 
+        self.hint("Loading files…")
+        self.update_actions()
+
         def display(ok, out, err):
             if token != self.generation:
                 return
             if not ok:
+                self.hint("Could not open this folder. Go up or reload.")
                 self.w.say(err or "This directory cannot be read.", True)
                 return
             self.loaded = True
+            folder_icon = glyph("Folder", "#b3b5ff")
+            file_icon = glyph("File")
             for directory, name in parse_listing(out):
-                item = QListWidgetItem(("▸   " if directory else "     ") + name)
+                item = QListWidgetItem(folder_icon if directory else file_icon, name)
                 item.setData(DATA, (directory, name))
                 self.items.addItem(item)
-            self.w.say(f"{self.items.count()} entries in shared storage")
+            self.hint("" if self.items.count() else "This folder is empty.")
+            self.update_actions()
 
         self.w.job("adb", ["-s", device.serial, "shell", "-T", listing_command(self.path)], display)
 
     def send(self, d, args, done):
         self.transfer.show()
+        self.update_actions()
 
         def completed(ok, out, err):
             self.transfer.hide()
+            self.update_actions()
             done(ok, err or out.decode(errors="replace"))
 
         self.w.say(f"Transferring · {d.model}")
@@ -233,31 +254,38 @@ class Storage:
             QStandardPaths.StandardLocation.MoviesLocation
         ) or str(Path.home())
         self.folder = Path(self.w.settings.value("captures", str(Path(default) / "Orbit")))
+        tiles = row(layout)
+        for name, title, note, action in [
+            ("Capture", "Screenshot", "Save the main display as a PNG.", self.shot),
+            (
+                "Record",
+                "Record screen",
+                "Close the new mirror window to save the MKV.",
+                self.record,
+            ),
+        ]:
+            box = card(tiles)
+            box.setContentsMargins(18, 30, 18, 22)
+            box.setSpacing(18)
+            box.addWidget(illustrated(name, 36))
+            caption = label(note, "caption", True)
+            caption.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            caption.setMinimumHeight(46)
+            box.addWidget(caption)
+            control = self.w.needs_device(title, action, name == "Record")
+            box.addWidget(control)
+        tiles.setStretch(0, 1)
+        tiles.setStretch(1, 1)
         box = card(layout)
-        box.addWidget(label("Save from your phone", "subtitle"))
-        box.addWidget(
-            label(
-                "Screenshots use the main display. Record opens a new mirror with your stream settings. Close its window to finalize the MKV file.",
-                "caption",
-                True,
-            )
-        )
-        row(
-            box,
-            self.w.needs_device("Screenshot", self.shot),
-            self.w.needs_device("Record screen", self.record, True),
-            None,
-        )
-        box = card(layout)
-        box.addWidget(label("Capture folder", "subtitle"))
         self.location = label(str(self.folder), "caption", True)
-        box.addWidget(self.location)
         row(
             box,
-            button("Change folder", self.choose_folder),
-            button("Show in file manager", self.open_folder),
+            label("Save to", "subtitle"),
             None,
+            button("Change folder", self.choose_folder),
+            button("Open folder", self.open_folder),
         )
+        box.addWidget(self.location)
         layout.addStretch()
 
     def choose_folder(self):

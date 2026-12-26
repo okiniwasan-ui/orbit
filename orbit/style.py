@@ -5,84 +5,90 @@ from PyQt6.QtCore import (
     QPointF,
     QPropertyAnimation,
     QRectF,
+    QSize,
     Qt,
     QVariantAnimation,
 )
 from PyQt6.QtGui import (
     QColor,
     QIcon,
-    QLinearGradient,
     QPainter,
     QPainterPath,
     QPen,
     QPixmap,
-    QRadialGradient,
 )
 from PyQt6.QtWidgets import (
     QApplication,
     QCheckBox,
     QLabel,
     QPushButton,
-    QStyle,
-    QStyleOptionButton,
+    QVBoxLayout,
     QWidget,
 )
 
 THEME = """
-QWidget { background: transparent; color: #f0f1f7; font-size: 14px; }
-QMainWindow, QDialog, QMessageBox, QScrollArea, #body { background: #101117; }
-#rail { background: #15161e; border-right: 1px solid #2c2d37; }
-#card { background: #1a1c26; border: 1px solid #30323e; border-radius: 14px; }
-#brand { font-size: 23px; font-weight: 700; }
-#heading { font-size: 26px; font-weight: 700; }
-#subtitle { font-size: 17px; font-weight: 600; }
-#caption { font-size: 12px; color: #b1b6cb; }
-#kicker { color: #a39bf8; font-size: 11px; font-weight: 700; letter-spacing: 1px; }
-#notice { color: #a5acbf; font-size: 13px; }
-#error { color: #ffb3a8; font-size: 13px; }
-QPushButton, QComboBox, QLineEdit, QSpinBox, QListView, QPlainTextEdit {
- background: #262935; border-radius: 8px; border: 1px solid #373a49; padding: 8px 12px; min-height: 19px;
+QWidget { background: transparent; color: #f3f5fa; font-size: 14px; }
+QMainWindow, QDialog, QMessageBox, QScrollArea, #body { background: #0e1016; }
+#rail { background: #13151e; border-right: 1px solid #242731; }
+#divider { background: #292d39; }
+#card { background: #191c26; border: 1px solid #292d3a; border-radius: 18px; }
+#brand { font-size: 25px; font-weight: 700; letter-spacing: -1px; }
+#heading { font-size: 28px; font-weight: 700; letter-spacing: -0.8px; }
+#model { font-size: 29px; font-weight: 700; letter-spacing: -0.8px; }
+#subtitle { font-size: 17px; font-weight: 600; letter-spacing: -0.3px; }
+#caption, #notice { font-size: 13px; color: #abb2c7; }
+#hint { font-size: 13px; color: #d1d6ee; }
+#version { font-size: 12px; color: #979fb6; }
+#kicker { color: #c4c7ff; font-size: 13px; font-weight: 500; }
+#online { color: #82e8d4; font-size: 13px; font-weight: 500; }
+#error { color: #ffb3ab; font-size: 13px; }
+QPushButton, QComboBox, QLineEdit, QListView, QPlainTextEdit {
+ background: #242732; border-radius: 10px; border: 1px solid #353946; padding: 9px 14px; min-height: 19px;
 }
 QPushButton { font-weight: 500; }
-QPushButton:hover, QComboBox:hover { background: #333746; border-color: #54586b; }
-QPushButton:pressed { background: #464b59; }
-QPushButton:focus, QComboBox:focus, QLineEdit:focus, QListView:focus { border: 1px solid #a49aff; }
-QPushButton#primary { color: white; background: #6a51dd; border-color: #806cee; font-weight: 600; padding: 10px 18px; }
-QPushButton#primary:hover { background: #755bea; }
-QPushButton#nav { text-align: left; padding: 11px 13px; background: transparent; border-color: transparent; color: #babed0; }
-QPushButton#nav:hover { background: #21232c; }
-QPushButton#nav:checked { background: #2e294b; color: #e2dcff; font-weight: 600; }
-QPushButton:disabled, QPushButton#primary:disabled { color: #9397a9; background: #292b37; border-color: #303240; }
-QLineEdit, QComboBox, QComboBox QAbstractItemView, QListView, QPlainTextEdit { background: #15161e; selection-background-color: #4a427b; }
-QComboBox { padding-right: 24px; }
+QPushButton:hover, QComboBox:hover { background: #303444; border-color: #595f74; }
+QPushButton:pressed { background: #191d2b; }
+QPushButton#primary { color: #10112a; background: #b3b5ff; border-color: transparent; font-weight: 600; padding: 11px 18px; }
+QPushButton#primary:hover { background: #c8caff; }
+QPushButton#primary:pressed { background: #979bea; }
+QPushButton#nav { text-align: left; padding: 12px 15px; background: transparent; border-color: transparent; color: #b5bbce; font-size: 15px; }
+QPushButton#nav:hover { background: #1d202c; color: #f5f5ff; }
+QPushButton#nav:checked { background: #282a44; color: #caccff; font-weight: 600; }
+#marker { background: #acafff; border-radius: 2px; }
+QPushButton#square { padding: 9px; }
+QPushButton#sessions, QComboBox#picker, QPushButton#square { background: #191c26; border-color: #2e3240; }
+QPushButton#sessions:hover, QComboBox#picker:hover, QPushButton#square:hover { background: #292d3e; }
+QPushButton#sessions:pressed, QPushButton#square:pressed { background: #11131d; }
+#segments { background: #10121a; border-radius: 11px; border: 1px solid #252836; }
+QPushButton#preset { background: transparent; color: #b4bad0; padding: 6px 10px; border-color: transparent; font-size: 13px; border-radius: 8px; }
+QPushButton#preset:hover { background: #222535; }
+QPushButton#preset:checked { background: #373b61; color: #ededff; border-color: #505684; font-weight: 600; }
+QLineEdit, QComboBox, QComboBox QAbstractItemView, QListView, QPlainTextEdit { background: #10131c; selection-background-color: #434978; }
+QLineEdit { placeholder-text-color: #8891a8; }
+QComboBox { padding-left: 11px; padding-right: 23px; }
 QComboBox::drop-down { width: 24px; border: none; }
-QCheckBox { spacing: 9px; padding: 3px 0; }
-QCheckBox::indicator { width: 16px; height: 16px; border: 1px solid #63687d; background: #15161e; border-radius: 5px; }
-QCheckBox::indicator:checked { background: #aa9bff; border: 3px solid #6350c8; width: 12px; height: 12px; }
-QListView::item { padding: 7px; border-radius: 5px; }
-QListView::item:selected { background: #403866; }
-QListView::item:hover:!selected { background: #252631; }
-#hero { background: qlineargradient(x1:0, y1:0, x2:1, y2:0.6, stop:0 #202134, stop:0.58 #24223d, stop:1 #332956); border-radius: 16px; border: 1px solid #413960; }
-#model { font-size: 22px; font-weight: 600; }
-#online { color: #75e6c2; font-size: 11px; font-weight: 700; letter-spacing: 1px; }
-#marker { background: #b6a4ff; border-radius: 2px; }
-QPushButton#nav:focus, QPushButton#primary:focus, QPushButton#preset:focus { border-color: #d8cfff; }
-QPushButton#primary:pressed { background: #5943be; }
-#segments { background: #11131b; border-radius: 10px; }
-QPushButton#preset { background: transparent; color: #bec1d4; padding: 6px 10px; border-color: transparent; font-size: 13px; }
-QPushButton#preset:hover { background: #242536; }
-QPushButton#preset:checked { background: #3e356a; color: #f2efff; border-color: #61529a; }
-QPushButton#preset:checked:focus { border-color: #d8cfff; }
-QCheckBox#switch::indicator, QCheckBox#switch::indicator:checked {
-  background: transparent; border: none; width: 34px; height: 20px;
-}
-QCheckBox:disabled { color: #8c90a5; }
-QScrollBar:vertical { width: 10px; background: transparent; margin: 0; }
-QScrollBar::handle:vertical { background: #494c60; min-height: 35px; border-radius: 4px; }
-QScrollBar::handle:vertical:hover { background: #757694; }
+QCheckBox { spacing: 9px; padding: 4px 0; }
+QCheckBox::indicator { width: 16px; height: 16px; border: 1px solid #656e86; background: #141620; border-radius: 5px; }
+QCheckBox::indicator:checked { background: #b3b5ff; border: 3px solid #565897; width: 12px; height: 12px; }
+QCheckBox#switch::indicator, QCheckBox#switch::indicator:checked { background: transparent; border: none; width: 38px; height: 20px; }
+QCheckBox:disabled, QComboBox:disabled { color: #8c90a5; }
+QPushButton:disabled, QPushButton#primary:disabled { color: #9399ad; background: #252833; border-color: #303440; }
+QPushButton:focus, QPushButton#nav:focus, QPushButton#primary:focus, QPushButton#preset:focus,
+QPushButton#sessions:focus, QPushButton#square:focus, QComboBox#picker:focus,
+QPushButton#preset:checked:focus, QComboBox:focus, QLineEdit:focus, QListView:focus { border-color: #b4b9ff; }
+QCheckBox:focus::indicator { border-color: #b4b9ff; }
+QListView { background: #181b25; border-radius: 15px; border: 1px solid #292d3a; padding: 7px; }
+QListView::item { padding: 10px; border-radius: 8px; }
+QListView::item:selected { background: #343961; }
+QListView::item:hover:!selected { background: #232738; }
+QProgressBar { border: none; background: #303444; border-radius: 3px; }
+QProgressBar::chunk { background: #a5acff; border-radius: 3px; }
+QScrollBar:vertical { width: 9px; background: transparent; margin: 0; }
+QScrollBar::handle:vertical { background: #454b61; min-height: 35px; border-radius: 4px; }
+QScrollBar::handle:vertical:hover { background: #727c99; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
-QToolTip { color: white; background: #292b37; padding: 6px; }
+QToolTip { color: white; background: #292d3e; padding: 6px; }
 """
 
 
@@ -122,23 +128,62 @@ def logo():
     return pix
 
 
-def nav_icon(name):
+def glyph(name, color="#b3bcd4", *, nav=False, scale=1):
     """Draw small line icons at double resolution, independent of system fonts."""
-    pix = QPixmap(54, 40)
+    pix = QPixmap((56 if nav else 40) * scale, 40 * scale)
     pix.fill(Qt.GlobalColor.transparent)
     pix.setDevicePixelRatio(2)
     p = QPainter(pix)
+    p.scale(scale, scale)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
     p.setPen(
         QPen(
-            QColor("#c4bbed"),
+            QColor(color),
             1.55,
             Qt.PenStyle.SolidLine,
             Qt.PenCapStyle.RoundCap,
             Qt.PenJoinStyle.RoundJoin,
         )
     )
-    if name == "Mirror":
+    if name == "Play":
+        path = QPainterPath(QPointF(5, 3))
+        path.lineTo(16, 10)
+        path.lineTo(5, 17)
+        path.closeSubpath()
+        p.setBrush(QColor(color))
+        p.drawPath(path)
+    elif name == "Refresh":
+        p.drawArc(QRectF(3, 3, 14, 14), 30 * 16, 300 * 16)
+        p.drawLine(16, 3, 16, 7)
+        p.drawLine(16, 7, 12, 7)
+    elif name == "Sessions":
+        p.drawRoundedRect(QRectF(2, 2, 13, 11), 2, 2)
+        p.drawLine(5, 17, 18, 17)
+        p.drawLine(18, 17, 18, 6)
+    elif name == "Record":
+        p.drawEllipse(QPointF(10, 10), 8, 8)
+        p.setBrush(QColor(color))
+        p.drawEllipse(QPointF(10, 10), 3, 3)
+    elif name == "Save":
+        p.drawRoundedRect(QRectF(3, 3, 14, 14), 2, 2)
+        p.drawLine(7, 4, 7, 8)
+        p.drawLine(7, 8, 13, 8)
+        p.drawLine(13, 8, 13, 4)
+        p.drawLine(7, 16, 7, 12)
+        p.drawLine(7, 12, 13, 12)
+        p.drawLine(13, 12, 13, 16)
+    elif name == "Folder":
+        p.setBrush(QColor(color))
+        path = QPainterPath(QPointF(2, 4))
+        for x, y in [(8, 4), (10, 6), (18, 6), (18, 16), (2, 16)]:
+            path.lineTo(x, y)
+        path.closeSubpath()
+        p.drawPath(path)
+    elif name == "File":
+        p.drawRoundedRect(QRectF(4, 2, 12, 16), 2, 2)
+        p.drawLine(7, 8, 13, 8)
+        p.drawLine(7, 12, 11, 12)
+    elif name == "Mirror":
         p.drawRoundedRect(QRectF(4.5, 1.5, 11, 17), 2, 2)
         p.drawLine(9, 16, 11, 16)
     elif name == "Wireless":
@@ -177,6 +222,40 @@ def nav_icon(name):
             p.drawEllipse(QPointF(x, y), 2, 2)
     p.end()
     return QIcon(pix)
+
+
+def divider():
+    line = QWidget()
+    line.setObjectName("divider")
+    line.setFixedHeight(1)
+    return line
+
+
+def illustrated(name, size=32):
+    icon = label("")
+    icon.setPixmap(glyph(name, "#b3b5ff", scale=2).pixmap(QSize(size, size), 2.0))
+    icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    return icon
+
+
+def list_hint(view, name):
+    """An empty list still accepts focus and file drops."""
+    box = QVBoxLayout(view.viewport())
+    box.addStretch()
+    icon = illustrated(name, 38)
+    message = label("", "caption", True)
+    message.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    for item in (icon, message):
+        item.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        box.addWidget(item)
+    box.addStretch()
+
+    def update(text):
+        message.setText(text)
+        icon.setVisible(bool(text))
+        message.setVisible(bool(text))
+
+    return update
 
 
 class WheelScroll(QObject):
@@ -235,7 +314,7 @@ class WheelScroll(QObject):
 
 
 class Switch(QCheckBox):
-    """Keep native checkbox semantics, keyboard handling and text layout."""
+    """Keep native checkbox semantics and keyboard handling."""
 
     def __init__(self, title):
         super().__init__(title)
@@ -262,74 +341,30 @@ class Switch(QCheckBox):
         else:
             self.draw_position(target)
 
+    def hitButton(self, point):
+        return self.rect().contains(point)
+
     def paintEvent(self, event):
-        super().paintEvent(event)
-        opt = QStyleOptionButton()
-        self.initStyleOption(opt)
-        rect = self.style().subElementRect(QStyle.SubElement.SE_CheckBoxIndicator, opt, self)
+        rtl = self.layoutDirection() == Qt.LayoutDirection.RightToLeft
+        # Text and switch share a full-width keyboard and pointer target.
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.translate(rect.center().x() - 16, rect.center().y() - 9)
+        painter.setPen(self.palette().windowText().color())
+        painter.drawText(
+            self.rect(), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeading, self.text()
+        )
+        painter.translate(2 if rtl else self.width() - 38, (self.height() - 20) / 2)
         if not self.isEnabled():
             painter.setOpacity(0.5)
         painter.setPen(QPen(QColor("#e2ddff"), 1.5) if self.hasFocus() else Qt.PenStyle.NoPen)
-        painter.setBrush(QColor("#8065ee" if self.isChecked() else "#515568"))
-        painter.drawRoundedRect(QRectF(0, 0, 32, 18), 9, 9)
+        painter.setBrush(QColor("#b3b5ff" if self.isChecked() else "#494f63"))
+        painter.drawRoundedRect(QRectF(0, 0, 36, 20), 10, 10)
         offset = (
             self.position
             if self.layoutDirection() == Qt.LayoutDirection.LeftToRight
             else 1 - self.position
         )
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor("#ffffff" if self.isChecked() or self.underMouse() else "#d5d9e8"))
-        painter.drawEllipse(QPointF(9 + 14 * offset, 9), 6.5, 6.5)
+        painter.setBrush(QColor("#252642" if self.isChecked() else "#e1e4f0"))
+        painter.drawEllipse(QPointF(10 + 16 * offset, 10), 7, 7)
         painter.end()
-
-
-class Phone(QWidget):
-    def __init__(self):
-        super().__init__()
-        self.setFixedSize(196, 144)
-
-    def paintEvent(self, event):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.translate(98, 72)
-        glow = QRadialGradient(0, 0, 85)
-        glow.setColorAt(0, QColor("#8267ef"))
-        glow.setColorAt(1, QColor("#008267ef"))
-        p.fillRect(-98, -72, 196, 144, glow)
-        p.rotate(-24)
-        p.setPen(QPen(QColor("#8072bc"), 1))
-        p.drawEllipse(QRectF(-96, -34, 192, 68))
-        p.drawEllipse(QRectF(-78, -48, 156, 96))
-        p.setPen(Qt.PenStyle.NoPen)
-        for x, y, r, color in [
-            (79, -19, 4, "#91eedc"),
-            (-76, 26, 3, "#cbbaff"),
-            (48, 46, 2, "#ddd5ff"),
-        ]:
-            p.setBrush(QColor(color))
-            p.drawEllipse(QPointF(x, y), r, r)
-        p.rotate(36)
-        p.setPen(QPen(QColor("#d3caff"), 2))
-        p.setBrush(QColor("#14132a"))
-        p.drawRoundedRect(QRectF(-32, -60, 64, 120), 12, 12)
-        wallpaper = QLinearGradient(-22, -55, 29, 56)
-        for pos, color in [(0, "#403499"), (0.45, "#8b70ff"), (0.6, "#c2adff"), (1, "#5648b9")]:
-            wallpaper.setColorAt(pos, QColor(color))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(wallpaper)
-        screen = QPainterPath()
-        screen.addRoundedRect(QRectF(-28, -56, 56, 112), 9, 9)
-        p.setClipPath(screen)
-        p.drawPath(screen)
-        p.setBrush(QColor("#5036ad"))
-        p.drawEllipse(QRectF(-54, -15, 80, 122))
-        p.setBrush(QColor("#372581"))
-        p.drawEllipse(QRectF(-17, 2, 76, 90))
-        p.setBrush(QColor("#16152c"))
-        p.drawEllipse(QPointF(0, -50), 2, 2)
-        p.setPen(QPen(QColor("#ede9ff"), 2))
-        p.drawLine(-9, 50, 9, 50)
-        p.end()

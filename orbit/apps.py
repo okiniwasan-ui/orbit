@@ -7,12 +7,12 @@ import shlex
 import sys
 from pathlib import Path
 
-from PyQt6.QtCore import QModelIndex, QSortFilterProxyModel, QStandardPaths, Qt
-from PyQt6.QtGui import QStandardItem, QStandardItemModel
-from PyQt6.QtWidgets import QLineEdit, QListView
+from PyQt6.QtCore import QModelIndex, QSize, QSortFilterProxyModel, QStandardPaths, Qt
+from PyQt6.QtGui import QColor, QStandardItem, QStandardItemModel
+from PyQt6.QtWidgets import QLineEdit, QListView, QStyle, QStyledItemDelegate, QStyleOptionViewItem
 
 from .core import mirror_args, saved_mapping
-from .style import WheelScroll, label
+from .style import WheelScroll, label, list_hint
 
 PACKAGE = r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+"
 
@@ -74,6 +74,41 @@ def shortcut(serial, package, platform, launcher=None):
     )
 
 
+class AppRow(QStyledItemDelegate):
+    """Keep the full accessible label, with a separate column for the package."""
+
+    def sizeHint(self, option, index):
+        return QSize(100, max(46, option.fontMetrics.height() + 20))
+
+    def paint(self, painter, option, index):
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        opt.text = ""
+        opt.widget.style().drawControl(
+            QStyle.ControlElement.CE_ItemViewItem, opt, painter, opt.widget
+        )
+        painter.save()
+        rect = opt.rect.adjusted(14, 0, -14, 0)
+        package = index.data(Qt.ItemDataRole.UserRole)
+        name = index.data(Qt.ItemDataRole.UserRole + 2)
+        align = Qt.AlignmentFlag.AlignVCenter
+        metrics = painter.fontMetrics()
+        width = min(rect.width() // 2, metrics.horizontalAdvance(package) + 4)
+        painter.setPen(QColor("#b9bfd4"))
+        painter.drawText(
+            rect,
+            align | Qt.AlignmentFlag.AlignRight,
+            metrics.elidedText(package, Qt.TextElideMode.ElideMiddle, width),
+        )
+        painter.setPen(QColor("#f3f5fa"))
+        painter.drawText(
+            rect,
+            align | Qt.AlignmentFlag.AlignLeft,
+            metrics.elidedText(name, Qt.TextElideMode.ElideRight, rect.width() - width - 18),
+        )
+        painter.restore()
+
+
 class Apps:
     def __init__(self, window):
         self.w = window
@@ -96,6 +131,9 @@ class Apps:
         row(layout, self.search, self.matches, self.w.needs_device("Reload", self.refresh))
         self.items = QListView()
         self.items.setUniformItemSizes(True)
+        self.items.setItemDelegate(AppRow(self.items))
+        self.items.setAccessibleName("Installed apps")
+        self.hint = list_hint(self.items, "Apps")
         self.items.setEditTriggers(QListView.EditTrigger.NoEditTriggers)
         self.source = QStandardItemModel(self.items)
         self.results = QSortFilterProxyModel(self.items)
@@ -105,20 +143,22 @@ class Apps:
         self.items.doubleClicked.connect(lambda _: self.launch(self.w.device))
         self.scroll = WheelScroll(self.items)
         layout.addWidget(self.items, 1)
-        row(
-            layout,
-            self.w.needs_device("★  Toggle favorite", self.favorite),
-            self.w.needs_device("Desktop shortcut", self.save),
-            None,
-            self.w.needs_device("Open in window", self.launch, True),
-        )
-        layout.addWidget(
-            label(
-                "Runs on your phone in a separate display. Some apps limit secondary displays. Shortcuts use the selected device.",
-                "caption",
-                True,
-            )
-        )
+        self.star = self.w.needs_device("Favorite", self.favorite)
+        self.shortcut = self.w.needs_device("Create shortcut", self.save)
+        self.open = self.w.needs_device("Open in window", self.launch, True)
+        self.shortcut.setToolTip("Create a desktop shortcut for the selected phone")
+        self.open.setToolTip("Some apps do not support secondary displays")
+        row(layout, self.star, self.shortcut, None, self.open)
+        self.items.selectionModel().currentChanged.connect(self.update_actions)
+
+    def update_actions(self):
+        d = self.w.device
+        pkg = self.items.currentIndex().data(Qt.ItemDataRole.UserRole)
+        active = bool(d and d.ready and pkg)
+        for btn in (self.star, self.shortcut, self.open):
+            btn.setEnabled(active)
+        favorite = active and pkg in self.favorites.get(d.serial, [])
+        self.star.setText("Unfavorite" if favorite else "Favorite")
 
     def reset(self):
         self.loading = False
@@ -133,7 +173,7 @@ class Apps:
             return
         self.loading = True
         token = self.generation
-        self.w.say("Loading launchable apps…")
+        self.show_count()
 
         def show(ok, out, err):
             if token != self.generation:
@@ -141,12 +181,8 @@ class Apps:
             self.loading = False
             self.listed = parse_apps(out.decode(errors="replace")) if ok else {}
             self.render()
-            self.w.say(
-                f"{len(self.listed)} apps available"
-                if self.listed
-                else err or "No apps found. Check scrcpy 5.2.",
-                not self.listed,
-            )
+            if not ok:
+                self.w.say(err or "Could not load apps. Check scrcpy in Setup.", True)
 
         self.w.job("scrcpy", ["--serial=" + d.serial, "--list-apps"], show, 30000)
 
@@ -162,6 +198,18 @@ class Apps:
 
     def show_count(self):
         total = len(self.listed)
+        message = ""
+        if not self.w.device or not self.w.device.ready:
+            message = "Connect a phone to see its apps."
+        elif not total:
+            message = "Loading apps…" if self.loading else "No apps found. Try Reload."
+        elif not self.results.rowCount():
+            message = "No matches. Try another name or package."
+        self.hint(message)
+        self.update_actions()
+        if not total:
+            self.matches.clear()
+            return
         self.matches.setText(
             f"{self.results.rowCount()} of {total}"
             if self.search.text()
@@ -182,6 +230,10 @@ class Apps:
             )
             item.setData(package, Qt.ItemDataRole.UserRole)
             item.setData((name + " " + package).casefold(), Qt.ItemDataRole.UserRole + 1)
+            item.setData(
+                ("★  " if package in favorites else "") + name, Qt.ItemDataRole.UserRole + 2
+            )
+            item.setToolTip(package)
             self.source.appendRow(item)
             if package == previous:
                 self.items.setCurrentIndex(self.results.mapFromSource(item.index()))
