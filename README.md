@@ -4,9 +4,13 @@
 
 Mirror your Android phone, open apps in desktop windows, pin live controls and save the last minute of a demo. Orbit runs locally without accounts or telemetry.
 
+[Connect an Android phone](#connect-your-phone) · [Pin a stopwatch](#pin-a-stopwatch) · [Open an app in its own window](#android-apps-on-the-desktop) · [Save a recent clip](#instant-replay)
+
 ## Download Orbit
 
-**Pick one file.** Each desktop download includes [scrcpy](https://github.com/Genymobile/scrcpy), ADB, FFmpeg, Python and Qt. No terminal setup or separate tool downloads.
+**On a Mac?** Check **Apple menu → About This Mac**. If you see an Apple chip (M-series), use the [Python installation guide](docs/guide.md#python-installation). The DMG below is for Intel Macs.
+
+**On Windows, Linux or an Intel Mac, pick one file.** Each desktop download includes [scrcpy](https://github.com/Genymobile/scrcpy), ADB, FFmpeg, Python and Qt. No terminal setup or separate tool downloads.
 
 <!-- downloads -->
 | Your computer | Direct download | How to open |
@@ -22,7 +26,7 @@ Mirror your Android phone, open apps in desktop windows, pin live controls and s
 Linux downloads target **x86-64 desktops with glibc 2.35+** (Ubuntu 22.04+, Debian 12+). If you don't have a graphical package installer, choose the AppImage. The Linux packages add Orbit to your application menu.
 <!-- downloads -->
 
-Windows and macOS packages lack publisher signing and notarization. Your OS may show a warning or block launch. For Apple silicon or a manual installation, see the [Python guide](docs/guide.md#python-installation). [Verify downloads](https://github.com/okiniwasan-ui/orbit/releases/latest/download/SHA256SUMS).
+Windows and macOS packages lack publisher signing and notarization. Your OS may show a warning or block launch. For a manual installation, see the [Python guide](docs/guide.md#python-installation). [Verify downloads](https://github.com/okiniwasan-ui/orbit/releases/latest/download/SHA256SUMS).
 
 ## Connect your phone
 
@@ -31,6 +35,16 @@ Windows and macOS packages lack publisher signing and notarization. Your OS may 
 3. Open Orbit, select your device and click **Start mirroring**.
 
 ![Orbit connected to an Android 14 emulator, showing mirror controls and stream presets](docs/mirror.png)
+
+If your phone is missing, offline or unauthorized, [check the connection guide](docs/guide.md#connection-problems).
+
+## Pin a stopwatch
+
+1. With your phone connected and selected, open the stopwatch in its Clock app.
+2. In Orbit, choose **Widgets → Get preview**. Drag a box around the digits and the start button.
+3. Select **Pin live widget**, then click the stopwatch’s start button in the floating window. You should see the timer running on both screens.
+
+The widget shows that part of your phone screen even when you switch apps. Close the widget before opening anything private. If you rotate your phone, get a fresh preview and select the area again.
 
 ## Mirroring
 
