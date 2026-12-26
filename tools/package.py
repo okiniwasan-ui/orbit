@@ -2,6 +2,7 @@
 
 import os
 import platform
+import plistlib
 import shutil
 import subprocess
 import sys
@@ -63,6 +64,12 @@ def windows_installer():
 
 
 def macos_image(bundle):
+    # macOS attributes an external capture helper's permission request to the app.
+    plist = bundle / "Contents/Info.plist"
+    info = plistlib.loads(plist.read_bytes())
+    info["NSCameraUsageDescription"] = "Record your selected webcam for a Creator overlay."
+    info["NSMicrophoneUsageDescription"] = "Record your selected microphone for Creator commentary."
+    plist.write_bytes(plistlib.dumps(info))
     subprocess.run(["codesign", "--force", "--deep", "--sign", "-", str(bundle)], check=True)
     stage = ROOT / "build" / "disk-image"
     if stage.exists():

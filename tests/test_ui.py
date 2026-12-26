@@ -492,6 +492,7 @@ class DesktopTests(unittest.TestCase):
             socket = r.server.nextPendingConnection.return_value
             socket.readAll.side_effect = [b"video", b"tail"]
             writer = r.writer = Mock()
+            writer.bytesToWrite.return_value = 0
             r.accept()
             finish = socket.disconnected.connect.call_args.args[0]
             if stale:
@@ -503,10 +504,186 @@ class DesktopTests(unittest.TestCase):
                 r.writer.write.assert_not_called()
             else:
                 self.assertEqual(
-                    [c[0] for c in writer.method_calls], ["write", "write", "closeWriteChannel"]
+                    [c[0] for c in writer.method_calls if c[0] in ("write", "closeWriteChannel")],
+                    ["write", "write", "closeWriteChannel"],
                 )
                 writer.write.assert_called_with(b"tail")
             r.writer = r.server = None
+
+    def test_slow_replay_writer_pauses_and_resumes_without_losing_tail(self):
+        r = self.window.replay
+        r.server = Mock()
+        socket = r.server.nextPendingConnection.return_value
+        socket.readAll.side_effect = [b"video", b"tail"]
+        writer = r.writer = Mock()
+        writer.bytesToWrite.return_value = 2 * 1024 * 1024
+        r.accept()
+        socket.setReadBufferSize.assert_called_once_with(512 * 1024)
+        socket.readAll.assert_not_called()
+        writer.bytesToWrite.return_value = 0
+        resume = writer.bytesWritten.connect.call_args.args[0]
+        resume()
+        writer.write.assert_called_once_with(b"video")
+        socket.disconnected.connect.call_args.args[0]()
+        resume()
+        self.assertEqual(writer.write.call_count, 2)
+        writer.write.assert_called_with(b"tail")
+        writer.closeWriteChannel.assert_called_once()
+        r.writer = r.server = None
+
+    def open_creator(self):
+        self.connect(b"demo device model:Test")
+        w = self.window
+        w.storage.folder = Path(self.config.name) / "game capture"
+        w.go("Capture")
+        w.storage.mode.setCurrentIndex(1)
+        self.app.processEvents()
+        return w.storage.creator
+
+    def test_standard_stays_light_and_creator_does_not_modify_mirror(self):
+        w = self.window
+        self.connect(b"demo device model:Test")
+        w.storage.folder = Path(self.config.name)
+        self.assertIsNone(w.storage.creator)
+        with patch.object(w, "launch") as launch:
+            w.storage.record_btn.click()
+            args = launch.call_args.args[2]
+            self.assertIn("--video-bit-rate=8M", args)
+            self.assertTrue(args[-1].endswith(".mkv"))
+        creator = self.open_creator()
+        w.show()
+        w.resize(800, 580)
+        creator.rate.setValue(120)
+        creator.fps.setCurrentText("120 fps")
+        creator.format.setCurrentText("MP4")
+        creator.preview.click()
+        creator.studio.click()
+        self.app.processEvents()
+        self.assertEqual(w.stack.currentWidget().horizontalScrollBar().maximum(), 0)
+        with patch.object(w, "launch") as launch:
+            w.storage.record_btn.click()
+            args = launch.call_args.args[2]
+            self.assertIn("--video-bit-rate=120M", args)
+            self.assertIn("--max-fps=120", args)
+            self.assertIn("--no-video-playback", args)
+            self.assertTrue(args[-1].endswith(".mp4"))
+            self.assertIsNone(creator.worker)
+            self.assertFalse(w.storage.record_btn.isEnabled())
+            w.go("Mirror")
+            self.connect(b"other device")
+            self.assertFalse(w.storage.record_btn.isEnabled())
+            self.assertEqual(w.options()["rate"], "8M")
+            creator.plan.path.write_bytes(b"demo")
+            launch.call_args.kwargs["on_result"](True)
+        self.assertIsNone(creator.plan)
+        self.assertTrue(w.storage.record_btn.isEnabled())
+        self.assertTrue(w.status.text().startswith("Saved"))
+
+    def test_replay_quality_requires_opt_in_and_checks_space(self):
+        w = self.window
+        creator = self.open_creator()
+        creator.rate.setValue(120)
+        creator.size.setValue(2400)
+        self.assertEqual(w.replay.stream_options()["rate"], "6M")
+        w.replay.quality.click()
+        with patch("orbit.replay.shutil.disk_usage") as usage:
+            usage.return_value.free = 1
+            with self.assertRaises(ValueError):
+                w.replay.stream_options()
+            usage.return_value.free = 5_000_000_000
+            options = w.replay.stream_options()
+        self.assertEqual(options["rate"], "120M")
+        self.assertEqual(options["size"], 2400)
+        self.assertEqual(options["codec"], "h264")
+        self.assertTrue(options["mute"])
+        w.storage.mode.setCurrentIndex(0)
+        self.assertFalse(w.replay.quality.isChecked())
+
+    def test_creator_inputs_require_consent_and_a_working_screen(self):
+        from PyQt6.QtWidgets import QMessageBox
+
+        w = self.window
+        creator = self.open_creator()
+        creator.studio.click()
+        creator.mic.click()
+        creator.voice.setText("default")
+        with patch.object(w, "launch") as launch:
+            w.storage.record_btn.click()
+            launch.assert_not_called()
+            self.assertIn("FFmpeg", w.status.text())
+        w.tools["ffmpeg"] = "/simulated/ffmpeg"
+        with (
+            patch("orbit.creator.QMessageBox.question", return_value=QMessageBox.StandardButton.No),
+            patch.object(w, "launch") as launch,
+        ):
+            w.storage.record_btn.click()
+            launch.assert_not_called()
+            self.assertFalse(creator.watch.isActive())
+        with patch(
+            "orbit.creator.QMessageBox.question", return_value=QMessageBox.StandardButton.Yes
+        ):
+            w.storage.record_btn.click()
+        self.assertIn("scrcpy missing", w.status.text())
+        self.assertIsNone(creator.worker)
+        self.assertIsNone(creator.plan)
+        self.assertFalse(creator.mic.isChecked())
+        self.assertTrue(w.storage.mode.isEnabled())
+
+    def test_creator_recovers_on_failure_and_stop_all_disarms_inputs(self):
+        from PyQt6.QtWidgets import QMessageBox
+
+        w = self.window
+        creator = self.open_creator()
+        creator.studio.click()
+        creator.voice.setText("default")
+        w.tools["ffmpeg"] = str(Path(self.config.name) / "missing")
+        with (
+            patch(
+                "orbit.creator.QMessageBox.question", return_value=QMessageBox.StandardButton.Yes
+            ),
+            patch.object(w, "launch") as launch,
+        ):
+            creator.mic.click()
+            w.storage.record_btn.click()
+            w.stop_all()
+            self.assertFalse(creator.watch.isActive())
+            launch.call_args.kwargs["on_result"](False)
+            creator.mic.click()
+            w.storage.record_btn.click()
+            original = creator.plan.path
+            original.write_bytes(b"game")
+            creator.check_screen()
+            for _ in range(100):
+                if not creator.worker:
+                    break
+                QTest.qWait(20)
+            self.assertIsNone(creator.worker)
+            self.assertIn("PC inputs", w.status.text())
+            launch.call_args.kwargs["on_result"](True)
+            self.assertEqual(original.read_bytes(), b"game")
+            self.assertTrue(w.storage.record_btn.isEnabled())
+            self.assertFalse(creator.mic.isChecked())
+
+    def test_creator_failed_export_keeps_original_and_cleans_staging(self):
+        w = self.window
+        creator = self.open_creator()
+        w.tools["ffmpeg"] = str(Path(self.config.name) / "missing")
+        creator.studio.click()
+        creator.encoder.setCurrentText("NVIDIA NVENC")
+        with patch.object(w, "launch") as launch:
+            w.storage.record_btn.click()
+            plan = creator.plan
+            plan.path.write_bytes(b"original")
+            launch.call_args.kwargs["on_result"](True)
+        for _ in range(100):
+            if not creator.plan:
+                break
+            QTest.qWait(20)
+        self.assertIsNone(creator.plan)
+        self.assertFalse(creator.staged.parent.exists())
+        self.assertFalse(plan.edited.exists())
+        self.assertEqual(plan.path.read_bytes(), b"original")
+        self.assertIn("Original kept", w.status.text())
 
     def test_replay_without_ffmpeg(self):
         w = self.window

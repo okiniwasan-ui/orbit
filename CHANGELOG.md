@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- [Creator recording](docs/creator.md) adds native or custom size, a 1–120 Mbps video target, frame limits up to 120 fps or unlimited, MKV or MP4, and a preview switch to skip desktop video decoding. Standard recording remains the default.
+- Optional PC studio saves commentary and webcam footage separately and can export an audio mix or webcam overlay after the session. This requires a full external FFmpeg build. The original screen file stays intact.
+- Replay can use Creator quality with a temporary space check. On Windows, a slow replay writer now puts backpressure on the video pipe to limit queued memory.
+
 - Capture saves screenshots in the background so you can keep using the dashboard. The Screenshot button shows progress and becomes available again when the save finishes.
 - Marking an app as a favorite moves just that row and keeps it visible, even during a search.
 

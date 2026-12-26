@@ -22,15 +22,29 @@ def smoke():
         if not path or binary(name) != path:
             raise RuntimeError(f"Missing bundled {name}")
         subprocess.run([path, flag], check=True, timeout=15, capture_output=True)
+
+    class OfflineWindow(Orbit):
+        def refresh(self):
+            # Packaging checks must never enumerate devices on the build host.
+            pass
+
     app = application()
     with tempfile.TemporaryDirectory() as folder:
-        window = Orbit(QSettings(str(Path(folder) / "prefs.ini"), QSettings.Format.IniFormat))
+        window = OfflineWindow(
+            QSettings(str(Path(folder) / "prefs.ini"), QSettings.Format.IniFormat)
+        )
         window.show()
         for page in window.nav:
             window.go(page)
             app.processEvents()
             if window.grab().isNull() or window.heading.text() != page:
                 raise RuntimeError(f"Unable to render {page}")
+        window.go("Capture")
+        window.storage.mode.setCurrentIndex(1)
+        window.storage.creator.studio.setChecked(True)
+        app.processEvents()
+        if not window.storage.creator.encoder.isVisible() or window.grab().isNull():
+            raise RuntimeError("Unable to render Creator settings")
         window.close()
 
 

@@ -3,13 +3,14 @@
 import csv
 import os
 import re
+import shutil
 import tempfile
 from pathlib import Path
 from uuid import uuid4
 
 from PyQt6.QtCore import QTimer
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket
-from PyQt6.QtWidgets import QProgressBar
+from PyQt6.QtWidgets import QCheckBox, QProgressBar
 
 from .core import mirror_args
 from .style import button, divider, label
@@ -58,6 +59,10 @@ class Replay:
         self.stop_btn = button("Stop replay", self.stop)
         self.stop_btn.hide()
         row(box, self.duration, self.begin, self.stop_btn)
+        self.quality = QCheckBox("Use Creator size, frame limit and bit rate")
+        self.quality.hide()
+        self.w.storage.mode.currentIndexChanged.connect(self.show_quality)
+        box.addWidget(self.quality)
         box.addWidget(
             label(
                 "Replay keeps a rolling video on this computer without sound. Save a clip before closing the mirror.",
@@ -86,6 +91,34 @@ class Replay:
             )
         )
         layout.addStretch()
+
+    def show_quality(self, index):
+        self.quality.setVisible(bool(index))
+        self.quality.setChecked(False)
+
+    def stream_options(self):
+        settings = {
+            "mute": True,
+            "codec": "h264",
+            "size": "1920",
+            "fps": "30",
+            "rate": "6M",
+            "private": True,
+        }
+        if self.quality.isChecked():
+            creator = self.w.storage.creator
+            size = creator.size.value()
+            if size and size < 320:
+                raise ValueError("Choose Native or at least 320 px in Capture.")
+            # Allow for 68 two-second segments and keyframe variation at high bit rates.
+            rate = creator.rate.value()
+            needed = rate * 1_000_000 * 160 // 8
+            if shutil.disk_usage(tempfile.gettempdir()).free < needed:
+                raise ValueError(
+                    f"Free at least {needed / 1e9:.2f} GB of temporary space for this replay."
+                )
+            settings.update(size=size, fps=creator.fps.currentData(), rate=f"{rate}M")
+        return settings
 
     def read(self):
         try:
@@ -116,6 +149,7 @@ class Replay:
             return
         self.model = d.model
         try:
+            args = mirror_args(d, self.stream_options())
             self.folder = tempfile.TemporaryDirectory(prefix="orbit-replay-")
             root = Path(self.folder.name)
             if os.name == "nt":
@@ -130,7 +164,7 @@ class Replay:
                 destination = str(root / "stream")
                 os.mkfifo(destination, 0o600)
                 source = destination
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
             self.close()
             self.w.say(exc, True)
             return
@@ -178,17 +212,9 @@ class Replay:
         self.stop_btn.show()
         self.stop_btn.setEnabled(True)
         self.timer.start(750)
-        args = mirror_args(
-            d,
-            {
-                "mute": True,
-                "codec": "h264",
-                "size": "1920",
-                "fps": "30",
-                "rate": "6M",
-                "private": True,
-            },
-        )
+        self.quality.setEnabled(False)
+        if self.quality.isChecked():
+            args.append("--no-downsize-on-error")
         self.process = self.w.launch(
             d,
             "Replay",
@@ -207,17 +233,29 @@ class Replay:
         self.server.close()
         writer = self.writer
 
+        # Apply backpressure instead of filling RAM when FFmpeg or the disk is slow.
+        # Resume on bytesWritten even if the pipe sends no more readyRead signals.
+        socket.setReadBufferSize(512 * 1024)
+        closed = False
+
         def drain():
-            if writer is self.writer:
+            if (
+                not closed
+                and writer is self.writer
+                and socket.bytesAvailable()
+                and writer.bytesToWrite() < 2 * 1024 * 1024
+            ):
                 writer.write(socket.readAll())
 
         def finish_input():
-            # Propagate EOF after the last queued bytes, as a Unix FIFO does.
-            # A late disconnect from an old mirror must not close a new writer.
-            if writer is self.writer:
-                drain()
+            nonlocal closed
+            if not closed and writer is self.writer:
+                closed = True
+                if socket.bytesAvailable():
+                    writer.write(socket.readAll())
                 writer.closeWriteChannel()
 
+        writer.bytesWritten.connect(drain)
         socket.readyRead.connect(drain)
         if socket.state() == QLocalSocket.LocalSocketState.UnconnectedState:
             finish_input()
@@ -292,6 +330,7 @@ class Replay:
         self.save.setEnabled(False)
         self.stop_btn.hide()
         self.begin.show()
+        self.quality.setEnabled(True)
         self.buffer.setValue(0)
         self.indicator.setText("Replay is off")
         if self.server:

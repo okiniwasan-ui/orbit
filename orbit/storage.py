@@ -22,7 +22,7 @@ from PyQt6.QtGui import QDesktopServices, QImageReader
 from PyQt6.QtWidgets import QFileDialog, QListWidget, QListWidgetItem, QMessageBox, QProgressBar
 
 from .core import mirror_args
-from .style import WheelScroll, button, glyph, illustrated, label, list_hint
+from .style import WheelScroll, button, glyph, label, list_hint
 
 ROOT = PurePosixPath("/sdcard")
 DATA = Qt.ItemDataRole.UserRole
@@ -148,6 +148,8 @@ class Storage(QObject):
         self.shot_btn.setEnabled(
             bool(self.w.device and self.w.device.ready and not self.shot_pending)
         )
+        busy = self.creator and self.creator.plan is not None
+        self.record_btn.setEnabled(bool(self.w.device and self.w.device.ready and not busy))
         available = self.loaded and self.transfer.isHidden()
         item = self.items.currentItem()
         self.upload_btn.setEnabled(available)
@@ -291,36 +293,38 @@ class Storage(QObject):
                 self.w.say(f"Could not remove unfinished transfer: {exc}", True)
 
     def captures(self, layout):
-        from .ui import card, row
+        from .ui import Choice, card, row
 
         default = QStandardPaths.writableLocation(
             QStandardPaths.StandardLocation.MoviesLocation
         ) or str(Path.home())
         self.folder = Path(self.w.settings.value("captures", str(Path(default) / "Orbit")))
-        tiles = row(layout)
-        for name, title, note, action in [
-            ("Capture", "Screenshot", "Save the main display as a PNG.", self.shot),
-            (
-                "Record",
-                "Record screen",
-                "Close the new mirror window to save the MKV.",
-                self.record,
-            ),
-        ]:
-            box = card(tiles)
-            box.setContentsMargins(18, 30, 18, 22)
-            box.setSpacing(18)
-            box.addWidget(illustrated(name, 36))
-            caption = label(note, "caption", True)
-            caption.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            caption.setMinimumHeight(46)
-            box.addWidget(caption)
-            control = self.w.needs_device(title, action, name == "Record")
-            if name == "Capture":
-                self.shot_btn = control
-            box.addWidget(control)
-        tiles.setStretch(0, 1)
-        tiles.setStretch(1, 1)
+        self.creator = None
+        box = card(layout)
+        self.mode = Choice()
+        self.mode.setAccessibleName("Recording mode")
+        self.mode.addItems(["Standard", "Creator"])
+        self.mode.currentIndexChanged.connect(self.change_mode)
+        row(box, label("Screen recording", "subtitle"), None, self.mode)
+        self.standard = label(
+            "Uses Mirror settings. Close the scrcpy window to save the MKV.", "caption", True
+        )
+        box.addWidget(self.standard)
+        self.settings_box = box
+        self.state = label("", "online", True)
+        self.state.hide()
+        self.cancel_export = button("Cancel export", lambda: self.creator.cancel())
+        self.cancel_export.hide()
+        self.record_btn = self.w.needs_device("Record screen", self.record, True)
+        row(box, self.state, None, self.cancel_export, self.record_btn)
+        self.shot_btn = self.w.needs_device("Screenshot", self.shot)
+        self.shot_btn.setIcon(glyph("Capture"))
+        row(
+            card(layout),
+            label("Save the main display as a PNG.", "caption", True),
+            None,
+            self.shot_btn,
+        ).setStretch(0, 1)
         box = card(layout)
         self.location = label(str(self.folder), "caption", True)
         row(
@@ -332,6 +336,16 @@ class Storage(QObject):
         )
         box.addWidget(self.location)
         layout.addStretch()
+
+    def change_mode(self, index):
+        if index and not self.creator:
+            from .creator import Creator
+
+            self.creator = Creator(self)
+            self.settings_box.insertWidget(2, self.creator)
+        self.standard.setVisible(not index)
+        if self.creator:
+            self.creator.setVisible(bool(index))
 
     def choose_folder(self):
         path = QFileDialog.getExistingDirectory(self.w, "Capture folder", str(self.folder))
@@ -389,5 +403,8 @@ class Storage(QObject):
 
     def record(self, d):
         if self.ensure_folder():
+            if self.mode.currentIndex():
+                self.creator.start(d)
+                return
             path = self.output(".mkv")
             self.w.launch(d, "Recording", mirror_args(d, self.w.options()) + [f"--record={path}"])

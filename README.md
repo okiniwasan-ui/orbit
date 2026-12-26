@@ -68,6 +68,8 @@ Open **Apps**, search by name and double-click a row. Orbit requests a resizable
 
 Use **Files** to browse shared storage, drop one file into the current folder, or download a selected file. Android may restrict some directories. Uploads copy APKs as files. Check the phone and destination before confirming. **Capture** saves PNG screenshots and MKV recordings to the chosen local folder. Close the scrcpy window normally to finalize a recording.
 
+**Source preview only.** [Creator recording](docs/creator.md) adds custom quality, MP4 and optional PC audio and webcam tools on the main branch. The v1.1.0 installers above use the standard recorder.
+
 ## Live widgets
 
 In **Widgets**, get a preview, drag over a region, then choose **Pin live widget**. The always-on-top crop accepts clicks and key presses through scrcpy, with audio and automatic clipboard sync off. The preview stays in memory. This follows coordinates on the main display, so changing screens can expose different content. Re-select after rotating. A device must report its display orientation to ADB.

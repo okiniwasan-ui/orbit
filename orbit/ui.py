@@ -844,8 +844,10 @@ class Orbit(QMainWindow):
             if d and d.ready and self.heading.text() == "Files":
                 self.storage.reload(d)
 
-    def launch(self, device, title, args, on_end=None):
+    def launch(self, device, title, args, on_end=None, *, on_result=None):
         if not self.tools["scrcpy"]:
+            if on_result:
+                on_result(False)
             self.say("scrcpy missing. See Setup.", True)
             if on_end:
                 on_end()
@@ -869,9 +871,15 @@ class Orbit(QMainWindow):
             self.running.setText(
                 f"Sessions  ·  {len(self.sessions)}" if self.sessions else "Sessions"
             )
+            if on_result:
+                on_result(
+                    not code
+                    and not proc.property("stopping")
+                    and b"Recording failed to " not in log
+                )
             if code and not proc.property("stopping"):
                 self.say(log.decode(errors="replace").strip() or proc.errorString(), True)
-            else:
+            elif not on_result:
                 self.say(f"Ended: {name}")
             if on_end:
                 on_end()
@@ -907,11 +915,16 @@ class Orbit(QMainWindow):
         dialog.exec()
 
     def stop(self, proc):
+        creator = self.storage.creator
+        if creator and creator.session is proc:
+            creator.cancel()
         proc.setProperty("stopping", True)
         proc.terminate()
         QTimer.singleShot(3000, lambda: proc in self.sessions and proc.kill())
 
     def stop_all(self):
+        if self.storage.creator:
+            self.storage.creator.cancel()
         self.widgets.reset()
         self.controls["private"].setChecked(True)
         for proc in list(self.sessions):
@@ -921,11 +934,14 @@ class Orbit(QMainWindow):
 
     def closeEvent(self, event):
         if (
-            self.sessions or not self.storage.transfer.isHidden() or self.replay.exporting
+            self.sessions
+            or not self.storage.transfer.isHidden()
+            or self.replay.exporting
+            or (self.storage.creator and self.storage.creator.plan)
         ) and QMessageBox.question(
             self,
             "Quit Orbit",
-            "End all sessions and quit? Active file transfers or clip exports may be incomplete.",
+            "End all sessions and quit? Active transfers, recordings or exports may be incomplete.",
         ) != QMessageBox.StandardButton.Yes:
             event.ignore()
             return
@@ -936,6 +952,8 @@ class Orbit(QMainWindow):
         if self.closing:
             return
         self.closing = True
+        if self.storage.creator:
+            self.storage.creator.cancel()
         self.timer.stop()
         for p in list(self.jobs):
             p.kill()
@@ -946,6 +964,8 @@ class Orbit(QMainWindow):
                 if not p.waitForFinished(3000):
                     p.kill()
                     p.waitForFinished(1000)
+        if self.storage.creator:
+            self.storage.creator.close_workers()
         self.replay.close()
         self.storage.clear_partial()
         self.storage.screenshots.waitForDone()

@@ -1,0 +1,39 @@
+# Record gameplay with Creator
+
+**Main branch preview.** The v1.1.0 installers do not include these controls. Follow the [source setup](guide.md#python-installation) with scrcpy 5.2. Use a trusted computer and an authorized test phone. Try a short clip before a long session.
+
+1. Connect over USB. In **Mirror**, choose your codec and check **Mute mirror audio**. Leave mute off to include game sound. Start with H.264 for compatibility.
+2. In **Capture**, check the save folder. Switch **Standard** to **Creator**. Start with **Native**, **60 fps**, **40 Mbps** and **MKV**. The estimate shows video size at the requested rate. At 40 Mbps allow about 3 GB per ten minutes, plus audio, inputs and edits.
+3. If you play on the phone, clear **Video preview** to skip desktop video decoding and rendering. This also disables control, gamepad forwarding and screen-off for this recording. Leave **PC studio** off for direct recording.
+4. Choose **Record screen**. A scrcpy window opens even with video preview off. **Close that window normally to finish the file.** Forced stops, rotation and disconnects can leave incomplete recordings, especially MP4. Open the folder and check motion, sync and sound.
+
+Changing Creator settings leaves your Mirror profile alone. Standard uses the Mirror settings and saves an MKV. Creator uses the Mirror codec, audio and applicable control settings, with its own quality controls.
+
+## Choose quality
+
+- **Longest side** preserves the screen shape. Type 0 for Native or enter 320–8192 px. For a 2800 × 1260 screen, 2400 targets about 2400 × 1080 in landscape. A 1920 limit would give about 1920 × 864. Encoder alignment can change the exact size. There is no upscaling or stretching.
+- **Frame limit** caps the rate. Unlimited removes that cap. Android, motion, the game, temperature and the device encoder determine actual frame delivery. A 120 Hz screen alone cannot guarantee 120 recorded frames per second.
+- **Target rate** controls requested video bitrate. Increase gradually for fast motion. At 120 Mbps allow about 900 MB per minute for video. Prefer USB and leave space for the whole session. If the encoder fails, try 60 fps, a smaller size or H.264. Creator disables scrcpy's automatic downsize retry.
+- **Phone sound** keeps game audio playing on Android 13+ and disables PC audio playback. Apps can exclude playback capture. Normal forwarded audio needs Android 11+ and typically plays on the computer. MP4 requests AAC. Audio can be absent if Android or the app blocks it.
+
+Android captures and encodes the screen. The PC saves that stream directly using [scrcpy recording](https://github.com/Genymobile/scrcpy/blob/v5.2/doc/recording.md). Skipping the preview reduces work on the PC. The phone still does work and may heat up. No PC export can recover detail or frames missing from that stream.
+
+## Optional PC studio
+
+Use **Locate FFmpeg** to select a trusted [full FFmpeg executable](https://ffmpeg.org/download.html) with the input drivers and encoders you need. This changes the FFmpeg path for Replay too. **Setup → Use defaults** resets all tool overrides. The small bundled replay build cannot capture inputs or encode edits.
+
+- For commentary, enable **PC mic**. **Original video** copies the gameplay video without a second encode. With game audio present, you get separate game and microphone tracks. Enable **Add a mix** for a default combined track followed by both individual tracks. Mixing needs recorded game audio.
+- For a lower-right overlay, enable **Webcam** and select a PC encoder. Camera capture uses libx264 at 640 px wide. The overlay fits a 320 × 180 box. **CPU · H.264** uses libx264. NVIDIA NVENC, AMD AMF, Intel Quick Sync and Apple VideoToolbox require compatible hardware, drivers and FFmpeg support. Hardware selection applies to the edited H.264 export after recording. Overlay and re-encoding can change quality.
+- The PC inputs start only after confirmation and creation of the screen file. Confirm only devices you intend to record. Use headphones to prevent echo. Allow startup time, then clap or tap for a sync reference. Alignment is approximate across device clocks. Check a short recording in your editor. No device names or armed input choices are saved to settings.
+
+| Desktop | Input names for FFmpeg |
+| --- | --- |
+| Windows | Run `ffmpeg -list_devices true -f dshow -i dummy` and enter the DirectShow names without surrounding quotes. |
+| macOS | Run `ffmpeg -f avfoundation -list_devices true -i ""`. Use the microphone and camera names. Select a 30 fps camera. Camera indices and screen capture are excluded. Grant only the permissions you intend. |
+| Linux | Use a local PulseAudio source such as `default` and a V4L2 camera such as `/dev/video0`. Check your default source before recording. |
+
+The original stays in the capture folder. PC inputs are kept in a separate `.inputs.mkv` and the finished copy is named `.edited.mkv` or `.edited.mp4`. A failed PC input does not stop the gameplay capture. If export fails, check FFmpeg support and disk space, then use the source files in an editor. **Cancel export** keeps the sources. A crash may leave partial files in a hidden `.orbit-*` folder. Check that external capture processes have stopped before showing private content.
+
+## Save a recent moment
+
+With Creator selected in Capture, go to **Replay** and optionally select **Use Creator size, frame limit and bit rate** before starting the replay mirror. Replay is a separate, silent H.264 session. It does not record PC inputs. At 120 Mbps the initial space check requires 2.4 GB free in the temporary folder. Actual usage varies with keyframes. Leave room for the saved clip too. Save the last 30, 60 or 120 seconds before closing the mirror.
