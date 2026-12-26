@@ -4,11 +4,11 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtCore import QPoint, QPointF, QSettings, Qt
+from PyQt6.QtCore import QPoint, QPointF, QProcess, QSettings, Qt
 from PyQt6.QtGui import QWheelEvent
 from PyQt6.QtTest import QTest
 
@@ -251,6 +251,29 @@ class DesktopTests(unittest.TestCase):
             self.connect(b"")
             connect.assert_called_once_with(True)
 
+    def test_replay_pipe_drains_before_eof_and_ignores_old_disconnects(self):
+        r = self.window.replay
+        for stale in (False, True):
+            r.server = Mock()
+            socket = r.server.nextPendingConnection.return_value
+            socket.readAll.side_effect = [b"video", b"tail"]
+            writer = r.writer = Mock()
+            r.accept()
+            finish = socket.disconnected.connect.call_args.args[0]
+            if stale:
+                r.writer = Mock()
+            finish()
+            if stale:
+                writer.closeWriteChannel.assert_not_called()
+                r.writer.closeWriteChannel.assert_not_called()
+                r.writer.write.assert_not_called()
+            else:
+                self.assertEqual(
+                    [c[0] for c in writer.method_calls], ["write", "write", "closeWriteChannel"]
+                )
+                writer.write.assert_called_with(b"tail")
+            r.writer = r.server = None
+
     def test_replay_without_ffmpeg(self):
         w = self.window
         self.connect(b"abc device")
@@ -325,9 +348,14 @@ class DesktopTests(unittest.TestCase):
         try:
             until(lambda: source.poll() is not None)
             self.assertEqual(source.returncode, 0)
-            until(lambda: r.read()[1] >= 119)
+            # The synthetic source can finish while FFmpeg is still wrapping
+            # the ring and rewriting index.csv. Inspect a finalized snapshot.
+            until(lambda: r.writer.state() == QProcess.ProcessState.NotRunning)
+            self.assertEqual(r.writer.exitCode(), 0, r.indicator.text())
+            duration = r.read()[1]
+            self.assertGreaterEqual(duration, 119)
             self.assertLessEqual(len(list(tmp.glob("part*.mkv"))), 68)
-            self.assertLess(r.read()[1], 124)
+            self.assertLess(duration, 124)
             r.export()
             until(lambda: not r.exporting)
             clip = next(w.storage.folder.glob("*-replay.mkv"))

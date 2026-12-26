@@ -8,7 +8,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from PyQt6.QtCore import QTimer
-from PyQt6.QtNetwork import QLocalServer
+from PyQt6.QtNetwork import QLocalServer, QLocalSocket
 
 from .core import mirror_args
 from .style import button, label
@@ -195,8 +195,19 @@ class Replay:
             if writer is self.writer:
                 writer.write(socket.readAll())
 
+        def finish_input():
+            # Propagate EOF after the last queued bytes, as a Unix FIFO does.
+            # A late disconnect from an old mirror must not close a new writer.
+            if writer is self.writer:
+                drain()
+                writer.closeWriteChannel()
+
         socket.readyRead.connect(drain)
-        drain()
+        if socket.state() == QLocalSocket.LocalSocketState.UnconnectedState:
+            finish_input()
+        else:
+            socket.disconnected.connect(finish_input)
+            drain()
 
     def writer_exit(self, writer, code):
         if writer is self.writer and code:
