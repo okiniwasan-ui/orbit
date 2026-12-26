@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Capture saves screenshots in the background so you can keep using the dashboard. The Screenshot button shows progress and becomes available again when the save finishes.
 - Marking an app as a favorite moves just that row and keeps it visible, even during a search.
 
 - Mirror offers USB setup and Wi-Fi pairing until a phone is ready. With one phone connected, start mirroring directly. With more than one, use the device picker.

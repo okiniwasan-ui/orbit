@@ -948,6 +948,7 @@ class Orbit(QMainWindow):
                     p.waitForFinished(1000)
         self.replay.close()
         self.storage.clear_partial()
+        self.storage.screenshots.waitForDone()
 
 
 def application():

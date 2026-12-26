@@ -6,8 +6,19 @@ import tempfile
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 
-from PyQt6.QtCore import QStandardPaths, Qt, QUrl
-from PyQt6.QtGui import QDesktopServices, QImage
+from PyQt6.QtCore import (
+    QByteArray,
+    QDataStream,
+    QIODevice,
+    QObject,
+    QSaveFile,
+    QStandardPaths,
+    Qt,
+    QThreadPool,
+    QUrl,
+    pyqtSignal,
+)
+from PyQt6.QtGui import QDesktopServices, QImageReader
 from PyQt6.QtWidgets import QFileDialog, QListWidget, QListWidgetItem, QMessageBox, QProgressBar
 
 from .core import mirror_args
@@ -60,8 +71,37 @@ class DropList(QListWidget):
             event.acceptProposedAction()
 
 
-class Storage:
+def save_screenshot(data, path):
+    """Validate the phone's PNG and publish only a complete local image."""
+    # Use Qt-owned buffers for both codecs. Python-owned QIODevices can
+    # re-enter Python under Qt's image plugin lock and deadlock with a
+    # simultaneous QPixmap load on the dashboard.
+    source = QDataStream(data)
+    reader = QImageReader(source.device(), b"png")
+    reader.setAutoDetectImageFormat(False)
+    image = reader.read()
+    if image.isNull():
+        return False
+    png = QByteArray()
+    output = QDataStream(png, QIODevice.OpenModeFlag.WriteOnly)
+    if not image.save(output.device(), "PNG"):
+        return False
+    target = QSaveFile(str(path))
+    return (
+        target.open(QIODevice.OpenModeFlag.WriteOnly)
+        and target.write(png) == png.size()
+        and target.commit()
+    )
+
+
+class Storage(QObject):
+    screenshot_finished = pyqtSignal(str, bool)
+
     def __init__(self, window):
+        super().__init__(window)
+        self.screenshots = QThreadPool(self)
+        self.shot_pending = False
+        self.screenshot_finished.connect(self.finish_shot)
         self.w = window
         self.partial = None
         self.generation = 0
@@ -105,6 +145,9 @@ class Storage:
         ).setStretch(0, 1)
 
     def update_actions(self):
+        self.shot_btn.setEnabled(
+            bool(self.w.device and self.w.device.ready and not self.shot_pending)
+        )
         available = self.loaded and self.transfer.isHidden()
         item = self.items.currentItem()
         self.upload_btn.setEnabled(available)
@@ -273,6 +316,8 @@ class Storage:
             caption.setMinimumHeight(46)
             box.addWidget(caption)
             control = self.w.needs_device(title, action, name == "Record")
+            if name == "Capture":
+                self.shot_btn = control
             box.addWidget(control)
         tiles.setStretch(0, 1)
         tiles.setStretch(1, 1)
@@ -310,17 +355,35 @@ class Storage:
     def output(self, suffix):
         return self.folder / (datetime.now().strftime("Orbit-%Y%m%d-%H%M%S-%f") + suffix)
 
+    def finish_shot(self, message, error):
+        self.shot_pending = False
+        if not self.w.closing:
+            self.shot_btn.setText("Screenshot")
+            self.update_actions()
+            self.w.say(message, error)
+
     def shot(self, d):
-        if not self.ensure_folder():
+        if self.shot_pending or not self.ensure_folder():
             return
         path = self.output(".png")
+        self.shot_pending = True
+        self.shot_btn.setText("Capturing…")
+        self.update_actions()
+
+        def write(data):
+            try:
+                saved = save_screenshot(data, path)
+            except (OSError, ValueError, RuntimeError):
+                saved = False
+            message = f"Saved {path.name}" if saved else "Could not save the screenshot."
+            self.screenshot_finished.emit(message, not saved)
 
         def done(ok, out, err):
-            image = QImage.fromData(out, "PNG")
-            if ok and not image.isNull() and image.save(str(path), "PNG"):
-                self.w.say(f"Saved {path.name}")
-            else:
-                self.w.say(err or "Could not save the screenshot.", True)
+            if not ok:
+                self.finish_shot(err or "Could not capture the screen.", True)
+                return
+            self.shot_btn.setText("Saving…")
+            self.screenshots.start(lambda: write(out))
 
         self.w.job("adb", ["-s", d.serial, "exec-out", "screencap", "-p"], done)
 

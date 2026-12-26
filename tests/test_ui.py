@@ -4,14 +4,16 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from threading import Event, get_ident
 from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtCore import QPoint, QPointF, QProcess, QSettings, Qt
-from PyQt6.QtGui import QWheelEvent
+from PyQt6.QtCore import QBuffer, QIODevice, QPoint, QPointF, QProcess, QSettings, Qt
+from PyQt6.QtGui import QImage, QWheelEvent
 from PyQt6.QtTest import QTest
 
+from orbit.storage import save_screenshot
 from orbit.ui import Orbit, application
 
 
@@ -110,6 +112,89 @@ class DesktopTests(unittest.TestCase):
         self.assertTrue(w.widgets.pin_btn.isEnabled())
         self.connect(b"b device")
         self.assertFalse(w.widgets.pin_btn.isEnabled())
+
+    def test_screenshot_saves_off_ui_thread_and_keeps_original_destination(self):
+        w = self.window
+        self.connect(b"a device")
+        storage = w.storage
+        storage.folder = Path(self.config.name) / "captures"
+        w.show()
+        w.go("Capture")
+        image = QImage(64, 120, QImage.Format.Format_RGB32)
+        image.fill(Qt.GlobalColor.blue)
+        png = QBuffer()
+        png.open(QIODevice.OpenModeFlag.WriteOnly)
+        self.assertTrue(image.save(png, "PNG"))
+        png.close()
+        started, resume = Event(), Event()
+        worker_threads = []
+
+        def slow_save(data, path):
+            worker_threads.append(get_ident())
+            started.set()
+            resume.wait(5)
+            return save_screenshot(data, path)
+
+        with (
+            patch.object(w, "job") as job,
+            patch("orbit.storage.save_screenshot", side_effect=slow_save),
+        ):
+            storage.shot_btn.click()
+            self.assertFalse(storage.shot_btn.isEnabled())
+            self.assertEqual(job.call_args.args[1], ["-s", "a", "exec-out", "screencap", "-p"])
+            try:
+                job.call_args.args[2](True, bytes(png.data()), "")
+                self.assertTrue(started.wait(3))
+                self.assertNotEqual(worker_threads[0], get_ident())
+                self.assertFalse(storage.shot_btn.isEnabled())
+                storage.shot_btn.click()
+                job.assert_called_once()
+                w.go("Mirror")
+                self.app.processEvents()
+                self.assertEqual(w.heading.text(), "Mirror")
+                storage.folder = Path(self.config.name) / "other"
+                self.connect(b"")
+            finally:
+                resume.set()
+                self.assertTrue(storage.screenshots.waitForDone(5000))
+        self.app.processEvents()
+        self.assertFalse(storage.shot_btn.isEnabled())
+        self.assertTrue(w.status.text().startswith("Saved "))
+        target = Path(self.config.name) / "captures" / w.status.text()[6:]
+        self.assertEqual(QImage(str(target)).pixelColor(0, 0), image.pixelColor(0, 0))
+        self.connect(b"b device")
+        self.assertTrue(storage.shot_btn.isEnabled())
+
+    def test_screenshot_recovers_after_failed_or_invalid_capture(self):
+        w = self.window
+        self.connect(b"a device")
+        storage = w.storage
+        storage.folder = Path(self.config.name) / "failed"
+        for ok, data, error in [(False, b"", "Phone offline"), (True, b"invalid", "")]:
+            with patch.object(w, "job") as job:
+                storage.shot_btn.click()
+                job.call_args.args[2](ok, data, error)
+                self.assertTrue(storage.screenshots.waitForDone(5000))
+                self.app.processEvents()
+                self.assertTrue(storage.shot_btn.isEnabled())
+                self.assertEqual(storage.shot_btn.text(), "Screenshot")
+                self.assertEqual(w.status.text(), error or "Could not save the screenshot.")
+                self.assertEqual(list(storage.folder.iterdir()), [])
+
+    def test_interrupted_png_write_discards_partial_output(self):
+        path = Path(self.config.name) / "partial.png"
+
+        def fail_after_header(target, fmt):
+            target.write(b"partial")
+            return False
+
+        with patch("orbit.storage.QImageReader") as reader:
+            image = reader.return_value.read.return_value
+            image.isNull.return_value = False
+            image.save.side_effect = fail_after_header
+            self.assertFalse(save_screenshot(b"input", path))
+            image.save.assert_called_once()
+        self.assertFalse(path.exists())
 
     def test_file_actions_only_enable_when_ready(self):
         self.connect(b"a device")

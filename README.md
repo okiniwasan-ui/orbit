@@ -34,6 +34,8 @@ Windows and macOS packages lack publisher signing and notarization. Your OS may 
 2. Connect a USB data cable, unlock your phone and approve only your own computer. Some devices need an OEM driver or USB permission.
 3. Open Orbit, select your device and click **Start mirroring**.
 
+*The screenshots in this guide are from Orbit 1.0.0. The [unreleased dashboard preview](CHANGELOG.md#unreleased) shows the design in development.*
+
 ![Orbit connected to an Android 14 emulator, showing mirror controls and stream presets](docs/mirror.png)
 
 If your phone is missing, offline or unauthorized, [check the connection guide](docs/guide.md#connection-problems).
