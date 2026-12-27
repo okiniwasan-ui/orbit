@@ -150,7 +150,10 @@ class Creator(QWidget):
             field.setEnabled(False)
             toggle.toggled.connect(field.setEnabled)
             row(tools, toggle, field)
-        self.mix = QCheckBox("Add phone audio + PC mic as the default mix")
+        self.mix = QCheckBox("Mix phone audio and PC mic")
+        detail = "Play the mix by default and keep both separate tracks."
+        self.mix.setToolTip(detail)
+        self.mix.setAccessibleDescription(detail)
         self.mix.setEnabled(False)
         self.mic.toggled.connect(self.mic_changed)
         tools.addWidget(self.mix)
