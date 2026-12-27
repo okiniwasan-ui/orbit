@@ -136,7 +136,8 @@ class Apps:
         self.matches = label("", "caption")
         self.matches.setFixedSize(100, 26)
         self.matches.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        row(layout, self.search, self.matches, self.w.needs_device("Reload", self.refresh))
+        self.reload = self.w.needs_device("Reload", self.refresh)
+        row(layout, self.search, self.matches, self.reload)
         self.items = QListView()
         self.items.setUniformItemSizes(True)
         self.items.setItemDelegate(AppRow(self.items))
@@ -163,6 +164,8 @@ class Apps:
 
     def update_actions(self):
         d = self.w.device
+        self.reload.setEnabled(bool(d and d.ready and not self.loading))
+        self.reload.setText("Loading…" if self.loading else "Reload")
         pkg = self.items.currentIndex().data(Qt.ItemDataRole.UserRole)
         active = bool(d and d.ready and pkg)
         for btn in (self.star, self.shortcut, self.open):
@@ -193,6 +196,8 @@ class Apps:
             self.render()
             if not ok:
                 self.w.say(err or "Could not load apps. Check scrcpy in Setup.", True)
+            elif self.w.heading.text() == "Apps":
+                self.w.say(f"Loaded {len(self.listed)} apps from {d.model}.")
 
         self.w.job("scrcpy", ["--serial=" + d.serial, "--list-apps"], show, 30000)
 
@@ -289,6 +294,8 @@ class Apps:
             )
             self.items.scrollTo(self.items.currentIndex())
             self.update_actions()
+            action = "Added to favorites" if package in favorites else "Removed from favorites"
+            self.w.say(f"{action} · {self.listed[package]}")
 
     def save(self, d):
         if package := self.selected():
@@ -317,6 +324,6 @@ class Apps:
                 with target.open("x", encoding="utf-8", newline="") as file:
                     file.write(body)
                 target.chmod(0o700)
-                self.w.say(f"Created {target.name} on the desktop")
+                self.w.say(f"Created {target.name} on the desktop", path=target)
             except (OSError, ValueError) as exc:
                 self.w.say(exc, True)

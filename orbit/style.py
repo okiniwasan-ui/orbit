@@ -1,3 +1,5 @@
+from html import escape
+
 from PyQt6.QtCore import (
     QEasingCurve,
     QEvent,
@@ -36,7 +38,9 @@ QMainWindow, QDialog, QMessageBox, QScrollArea, #body { background: #0e1016; }
 #heading { font-size: 28px; font-weight: 700; letter-spacing: -0.8px; }
 #model { font-size: 29px; font-weight: 700; letter-spacing: -0.8px; }
 #subtitle { font-size: 17px; font-weight: 600; letter-spacing: -0.3px; }
-#caption, #notice { font-size: 13px; color: #abb2c7; }
+#caption { font-size: 13px; color: #abb2c7; }
+#notice { font-size: 13px; color: #bcdedb; }
+QPushButton#compact { padding: 4px 10px; font-size: 13px; border-radius: 8px; }
 #hint { font-size: 13px; color: #d1d6ee; }
 #version { font-size: 12px; color: #979fb6; }
 #kicker { color: #c4c7ff; font-size: 13px; font-weight: 500; }
@@ -101,6 +105,23 @@ def label(text, kind="", wrap=False):
     widget.setObjectName(kind)
     widget.setWordWrap(wrap)
     return widget
+
+
+class PathLink(QLabel):
+    """A selectable local path. Dispatch only to Orbit's file manager action."""
+
+    def __init__(self, action):
+        super().__init__()
+        self.setObjectName("caption")
+        self.setWordWrap(True)
+        self.setTextFormat(Qt.TextFormat.RichText)
+        self.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
+        self.linkActivated.connect(lambda _: action())
+
+    def display(self, text, path):
+        safe = escape(str(text))
+        self.setText(f'<a style="color:#c4c7ff" href="show">{safe}</a>' if path else safe)
+        self.setToolTip("Show in file manager · " + str(path) if path else "")
 
 
 def button(text, action, primary=False):

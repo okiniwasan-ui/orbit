@@ -23,7 +23,7 @@ from PyQt6.QtCore import (
 )
 from PyQt6.QtGui import QDropEvent, QImage, QWheelEvent
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QMessageBox, QPushButton
+from PyQt6.QtWidgets import QListWidget, QMessageBox, QPushButton
 
 from orbit.storage import save_screenshot
 from orbit.ui import Orbit, application
@@ -946,6 +946,7 @@ class DesktopTests(unittest.TestCase):
             args = launch.call_args.args[2]
             self.assertIn("--video-bit-rate=8M", args)
             self.assertTrue(args[-1].endswith(".mkv"))
+            launch.call_args.kwargs["on_result"](False)
         creator = self.open_creator()
         w.show()
         w.resize(800, 580)
@@ -1149,6 +1150,379 @@ class DesktopTests(unittest.TestCase):
         w.replay.start(w.device)
         self.assertIsNone(w.replay.folder)
         self.assertIn("FFmpeg", w.status.text())
+
+    def test_toolbar_pause_stops_one_capture_and_can_save_while_disconnected(self):
+        w = self.window
+        self.addCleanup(w.shutdown)
+        self.connect(b"demo device model:Test")
+        w.show()
+        w.go("Capture")
+        s = w.storage
+        s.folder = Path(self.config.name)
+        r = s.recorder
+        other = Mock()
+        with patch.object(w, "launch") as launch:
+            s.record_btn.click()
+            s.record_btn.click()
+            launch.assert_called_once()
+            self.assertFalse(r.pause.isEnabled())
+            self.assertTrue(r.toolbar.isVisible())
+            r.path.write_bytes(b"frame")
+            r.tick()
+            r.started -= 62
+            r.tick()
+            self.assertIn("00:01:02", r.clock.text())
+            r.toolbar.close()
+            self.assertTrue(r.show_btn.isVisible())
+            r.show_btn.click()
+            self.assertTrue(r.toolbar.isVisible())
+            w.go("Setup")
+            w.sessions[other] = "Mirror"
+            r.floating_pause.click()
+            r.floating_pause.click()
+            launch.return_value.terminate.assert_called_once()
+            other.terminate.assert_not_called()
+            w.sessions.clear()
+            launch.call_args.kwargs["on_result"](True)
+            self.assertEqual(r.phase, "Paused")
+            self.assertFalse(r.timer.isActive())
+            self.connect(b"other device model:Other")
+            r.floating_pause.click()
+            self.assertIn("Reconnect", w.status.text())
+            launch.assert_called_once()
+            self.connect(b"")
+            r.floating_stop.click()
+            self.assertFalse(r.phase)
+            self.assertFalse(r.toolbar.isVisible())
+            self.assertEqual(w.result_path, r.path)
+            self.assertFalse(s.record_btn.isEnabled())
+            self.assertTrue(s.change_btn.isEnabled())
+
+    def test_recording_error_or_empty_file_is_never_reported_as_saved(self):
+        w = self.window
+        self.addCleanup(w.shutdown)
+        self.connect(b"demo device")
+        w.storage.folder = Path(self.config.name)
+        for ok in (False, True):
+            with patch.object(w, "launch") as launch:
+                w.storage.record_btn.click()
+                r = w.storage.recorder
+                r.path.touch()
+                w.stop(r.session)
+                launch.return_value.terminate.assert_called_once()
+                launch.call_args.kwargs["on_result"](ok)
+                self.assertFalse(r.phase)
+                self.assertEqual(w.status.objectName(), "error")
+                self.assertIsNone(w.result_path)
+                self.assertTrue(w.storage.record_btn.isEnabled())
+
+    def test_join_failure_preserves_both_clips_and_removes_partial(self):
+        w = self.window
+        self.addCleanup(w.shutdown)
+        self.connect(b"demo device")
+        w.tools["ffmpeg"] = "simulated"
+        w.storage.folder = Path(self.config.name)
+        r = w.storage.recorder
+        with patch.object(w, "launch") as launch, patch.object(w, "job") as job:
+            w.storage.record_btn.click()
+            for i in (1, 2):
+                r.path.write_bytes(bytes([i]))
+                r.tick()
+                if i == 1:
+                    r.pause.click()
+                    launch.call_args.kwargs["on_result"](True)
+                    w.controls["mute"].click()
+                    r.pause.click()
+                    self.assertNotIn("--no-audio", launch.call_args.args[2])
+                else:
+                    r.stop.click()
+                    launch.call_args.kwargs["on_result"](True)
+            self.assertEqual(r.phase, "Joining…")
+            tmp = Path(r.staging.name)
+            manifest = r.manifest
+            (tmp / "partial.mkv").write_bytes(b"partial")
+            job.call_args.args[2](False, b"", "disk full")
+            self.assertFalse(tmp.exists() or manifest.exists())
+            self.assertIn("disk full", w.status.text())
+            self.assertEqual([p.read_bytes() for p in r.parts], [b"\1", b"\2"])
+            self.assertTrue(w.storage.record_btn.isEnabled())
+
+    def test_join_cancel_or_missing_ffmpeg_keeps_parts(self):
+        w = self.window
+        self.addCleanup(w.shutdown)
+        self.connect(b"demo device")
+        w.storage.folder = Path(self.config.name)
+        r = w.storage.recorder
+        for tool in ("simulated", None):
+            w.tools["ffmpeg"] = tool
+            with patch.object(w, "launch") as launch, patch.object(w, "job") as job:
+                w.storage.record_btn.click()
+                for index in (0, 1):
+                    r.path.write_bytes(b"clip")
+                    r.tick()
+                    r.floating_pause.click()
+                    launch.call_args.kwargs["on_result"](True)
+                    if not index:
+                        r.pause.click()
+                r.stop.click()
+                if tool:
+                    self.assertEqual(r.floating_cancel.text(), "Cancel join")
+                    r.floating_cancel.click()
+                    job.return_value.kill.assert_called_once()
+                    job.call_args.args[2](False, b"", "killed")
+                    self.assertIn("cancelled", w.status.text())
+                else:
+                    job.assert_not_called()
+                    self.assertIn("separate parts", w.status.text())
+                self.assertFalse(r.phase)
+                self.assertEqual(len(r.parts), 2)
+                self.assertTrue(all(p.read_bytes() == b"clip" for p in r.parts))
+                self.assertIsNone(r.staging)
+
+    def test_pausing_stops_local_inputs_before_scrcpy_exits(self):
+        w = self.window
+        c = self.open_creator()
+        self.addCleanup(w.shutdown)
+        r = w.storage.recorder
+        w.tools["ffmpeg"] = "simulated"
+        c.studio.click()
+        c.voice.setText("default")
+        c.mic.click()
+        inputs, export = Mock(), Mock()
+        inputs.readAllStandardError.return_value = b""
+        export.readAllStandardError.return_value = b""
+        with (
+            patch(
+                "orbit.creator.QMessageBox.question", return_value=QMessageBox.StandardButton.Yes
+            ),
+            patch.object(w, "launch") as launch,
+            patch.object(w, "new_process", side_effect=[inputs, export]),
+        ):
+            w.storage.record_btn.click()
+            r.path.write_bytes(b"screen")
+            r.tick()
+            c.check_screen()
+            r.pause.click()
+            inputs.write.assert_called_once_with(b"q\n")
+            inputs.finished.connect.call_args.args[0](0, QProcess.ExitStatus.NormalExit)
+            self.assertIsNone(c.worker)
+            self.assertFalse(c.failed)
+            self.assertFalse(c.exporting)
+            launch.call_args.kwargs["on_result"](True)
+            self.assertTrue(c.exporting)
+            self.assertTrue(r.floating_cancel.isEnabled())
+            r.floating_cancel.click()
+            export.kill.assert_called_once()
+            export.finished.connect.call_args.args[0](1, QProcess.ExitStatus.CrashExit)
+            self.assertIsNone(c.plan)
+            self.assertFalse(c.mic.isChecked())
+            self.assertFalse(r.phase)
+            self.assertEqual(w.result_path.read_bytes(), b"screen")
+
+    def test_busy_wireless_controls_recover_and_empty_disconnect_has_feedback(self):
+        w = self.window
+        self.connect(b"demo device")
+        w.host.setText("192.168.1.9")
+        w.port.setText("34445")
+        with patch.object(w, "job") as job:
+            w.connect_btn.click()
+            w.connect_btn.click()
+            w.disconnect_btn.click()
+            job.assert_called_once()
+            self.assertFalse(w.disconnect_btn.isEnabled())
+            job.call_args.args[2](False, b"", "timed out")
+            self.assertTrue(w.connect_btn.isEnabled())
+            self.assertEqual(w.status.text(), "timed out")
+            w.disconnect_btn.click()
+            self.assertFalse(w.connect_btn.isEnabled())
+            job.call_args.args[2](True, b"", "")
+            job.call_args.args[2](True, b"demo device", "")
+            self.assertIn("Disconnected", w.status.text())
+            self.assertTrue(w.disconnect_btn.isEnabled())
+
+    def test_setup_and_capture_paths_dispatch_to_the_current_destination(self):
+        w = self.window
+        root = Path(self.config.name)
+        destination = root / "Folder & <one>"
+        with (
+            patch("orbit.storage.QFileDialog.getExistingDirectory", return_value=str(destination)),
+            patch.object(w.storage, "reveal") as show,
+            patch.object(w.storage, "ensure_folder", return_value=True),
+        ):
+            w.storage.change_btn.click()
+            self.assertIn("&amp;", w.storage.location.text())
+            self.assertIn("&lt;one&gt;", w.storage.location.text())
+            w.storage.location.linkActivated.emit("show")
+            show.assert_called_once_with(destination)
+            w.tools["adb"] = str(root / "adb")
+            w.show_path("adb")
+            w.paths["adb"].linkActivated.emit("show")
+            show.assert_called_with(w.tools["adb"])
+
+    def test_slow_command_reports_timeout_and_finishes_once(self):
+        import sys
+
+        w = self.window
+        done = Mock()
+        proc = w.job(sys.executable, ["-c", "import time; time.sleep(15)"], done, timeout=100)
+        deadline = time.monotonic() + 4
+        while proc in w.jobs and time.monotonic() < deadline:
+            QTest.qWait(20)
+        done.assert_called_once()
+        self.assertFalse(done.call_args.args[0])
+        self.assertIn("timed out", done.call_args.args[2])
+
+    def test_file_manager_uses_encoded_absolute_path_and_never_runs_a_download(self):
+        w = self.window
+        s = w.storage
+        s.folder = Path(self.config.name) / "folder #1 ü"
+        with (
+            patch("orbit.storage.sys.platform", "linux"),
+            patch(
+                "orbit.storage.shutil.which",
+                side_effect=lambda name: "/bin/gdbus" if name == "gdbus" else None,
+            ),
+            patch.object(w, "job") as job,
+            patch("orbit.storage.QDesktopServices.openUrl", return_value=False) as fallback,
+        ):
+            s.open_folder()
+            s.open_folder()
+            job.assert_called_once()
+            self.assertIn("org.freedesktop.FileManager1.ShowFolders", job.call_args.args[1])
+            job.call_args.args[2](True, b"()", "")
+            target = s.folder / "x 'quoted' #1.exe"
+            target.touch()
+            w.say("Downloaded", path=target)
+            w.reveal_btn.click()
+            args = job.call_args.args[1]
+            self.assertIn("org.freedesktop.FileManager1.ShowItems", args)
+            self.assertEqual(args[-2], f'["{target.as_uri()}"]')
+            job.call_args.args[2](False, b"", "unavailable")
+            fallback.assert_called_once_with(QUrl.fromLocalFile(str(s.folder)))
+            self.assertEqual(w.status.objectName(), "error")
+            target.unlink()
+            s.reveal(target)
+            self.assertIn("No longer available", w.status.text())
+            self.assertEqual(job.call_count, 2)
+
+    def test_activity_keeps_original_destination_across_navigation_and_new_status(self):
+        w = self.window
+        self.connect(b"demo device")
+        target = Path(self.config.name) / "saved.png"
+        w.say("Saved image", path=target)
+        w.go("Setup")
+        w.software.click()
+        self.assertIn("decoding", w.status.text())
+        self.assertTrue(w.reveal_btn.isHidden())
+
+        def select_file():
+            box = self.app.activeModalWidget()
+            items = box.findChild(QListWidget)
+            items.setCurrentRow(1)
+            next(b for b in box.findChildren(QPushButton) if b.text() == "Show in folder").click()
+            box.reject()
+
+        with patch.object(w.storage, "reveal") as reveal:
+            QTimer.singleShot(0, select_file)
+            w.show_activity()
+            reveal.assert_called_once_with(target)
+        for i in range(75):
+            w.say(f"Status {i}")
+        self.assertEqual(len(w.activity), 60)
+
+    def test_refresh_reload_and_preview_have_pending_and_finished_feedback(self):
+        w = self.window
+        self.connect(b"demo device")
+        with patch.object(w, "job") as job:
+            w.refresh_btn.click()
+            w.refresh_btn.click()
+            job.assert_called_once()
+            self.assertIn("Refreshing", w.status.text())
+            job.call_args.args[2](True, b"demo device", "")
+            self.assertIn("1 ready", w.status.text())
+            self.assertTrue(w.refresh_btn.isEnabled())
+            w.go("Apps")
+            self.assertFalse(w.apps.reload.isEnabled())
+            job.call_args.args[2](True, b"* Clock org.clock", "")
+            self.assertTrue(w.apps.reload.isEnabled())
+            self.assertIn("Loaded 1", w.status.text())
+            w.go("Files")
+            self.assertFalse(w.storage.reload_btn.isEnabled())
+            job.call_args.args[2](False, b"", "Access denied")
+            self.assertTrue(w.storage.reload_btn.isEnabled())
+            self.assertEqual(w.status.text(), "Access denied")
+            w.go("Widgets")
+            w.widgets.preview_btn.click()
+            self.assertFalse(w.widgets.preview_btn.isEnabled())
+            job.call_args.args[2](False, b"", "offline")
+            self.assertTrue(w.widgets.preview_btn.isEnabled())
+            self.assertIn("unavailable", w.widgets.details.text())
+            self.assertEqual(w.status.text(), "offline")
+
+    @unittest.skipUnless(os.getenv("ORBIT_TEST_MEDIA"), "requires FFmpeg")
+    def test_pause_resume_real_mkv_mp4_stream_copy_in_special_folder(self):
+        import imageio_ffmpeg
+
+        w = self.window
+        self.addCleanup(w.shutdown)
+        self.connect(b"demo device")
+        s = w.storage
+        r = s.recorder
+        s.folder = Path(self.config.name) / "Phone #1 'ü'"
+        ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+        w.tools["ffmpeg"] = os.environ.get("ORBIT_REPLAY_TEST_BINARY") or ffmpeg
+        for mode in (0, 1):
+            s.mode.setCurrentIndex(mode)
+            if mode:
+                s.creator.format.setCurrentText("MP4")
+                s.creator.preview.click()
+            with patch.object(w, "launch") as launch:
+                s.record_btn.click()
+                for i, color in enumerate(("red", "blue")):
+                    subprocess.run(
+                        [
+                            ffmpeg,
+                            "-v",
+                            "error",
+                            "-f",
+                            "lavfi",
+                            "-i",
+                            f"color=c={color}:s=160x120:r=10:d=1",
+                            "-f",
+                            "lavfi",
+                            "-i",
+                            "sine=frequency=600:duration=1",
+                            "-c:v",
+                            "libx264",
+                            "-c:a",
+                            "aac" if mode else "libopus",
+                            str(r.path),
+                        ],
+                        check=True,
+                        timeout=15,
+                    )
+                    r.tick()
+                    (r.pause if not i else r.stop).click()
+                    launch.call_args.kwargs["on_result"](True)
+                    if not i:
+                        self.assertEqual(r.phase, "Paused")
+                        r.floating_pause.click()
+                deadline = time.monotonic() + 10
+                while r.phase and time.monotonic() < deadline:
+                    QTest.qWait(30)
+                self.assertFalse(r.phase, w.status.text())
+                self.assertIn("-joined", w.result_path.name, w.status.text())
+                reader = imageio_ffmpeg.read_frames(str(w.result_path))
+                try:
+                    info = next(reader)
+                    self.assertAlmostEqual(info["duration"], 2, delta=0.2)
+                    self.assertTrue(info["audio_codec"])
+                    self.assertGreater(next(reader)[0], 200)
+                    for _ in range(14):
+                        next(reader)
+                    self.assertGreater(next(reader)[2], 200)
+                finally:
+                    reader.close()
 
     def test_setup_path(self):
         import sys

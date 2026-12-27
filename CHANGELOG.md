@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Standard and Creator recordings have a floating desktop timer, Pause, Resume, Stop & Save and Open folder. Capture and Sessions can bring the controls back. Pausing closes each segment and stops PC inputs. The bundled FFmpeg can join MKV and MP4 segments without re-encoding. Original segments are kept.
+- Click the capture path to open the directory. Show in folder selects saved captures, downloads and shortcuts where supported. Linux uses the file manager service to avoid sending directories to a search application.
+- Activity lists the last 60 status messages and saved locations for this session. Refresh, wireless, app and file reloads, transfers, widget previews and export controls provide pending, completion or failure feedback.
+
 - Connecting to a phone already listed over Wi-Fi selects it immediately. Background retries preserve the current selection.
 - **Setup → Use software video decoding** helps with blank or frozen windows on PCs with graphics driver problems. It applies to new windows. Long error messages no longer widen the dashboard.
 - Files accepts copy drops only. Cancelled drops leave the source alone. Enter opens the selected app or folder and starts the download dialog for a selected file.

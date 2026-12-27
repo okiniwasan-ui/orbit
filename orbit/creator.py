@@ -3,6 +3,7 @@
 import sys
 import tempfile
 import time
+from dataclasses import replace
 from pathlib import Path
 
 from PyQt6.QtCore import QProcess, Qt, QTimer
@@ -200,7 +201,7 @@ class Creator(QWidget):
         if self.phone.isChecked():
             notes.append("Playback on the phone needs Android 13+.")
         if not self.preview.isChecked():
-            notes.append("PC video preview and controls off.")
+            notes.append("Phone control and video preview off. Recording controls stay available.")
         self.hint.setText(" ".join(notes))
 
     def make_plan(self):
@@ -248,7 +249,9 @@ class Creator(QWidget):
         if plan.camera:
             sources.append("webcam")
         if sources:
-            details = "A separate local inputs file will be kept."
+            details = (
+                "Pause stops these inputs. Resume restarts them. Separate input files are kept."
+            )
             if plan.mix:
                 details += " The edit will play phone audio and PC mic together by default."
             elif plan.mic:
@@ -265,48 +268,38 @@ class Creator(QWidget):
                 or self.w.closing
                 or device != self.w.device
             ):
+                self.w.say("Recording cancelled. PC inputs stayed off.")
                 return
         self.plan = plan
-        self.failed = self.cancelled = self.screen_done = False
-        self.offset = None
-        self.storage.mode.setEnabled(False)
+        self.inputs_label = " + ".join(sources)
         self.setEnabled(False)
-        self.storage.update_actions()
-        self.storage.update_warning()
-        self.indicate("Starting…")
-        self.session = self.w.launch(
-            device,
-            "Creator recording",
-            plan.screen_args(device, self.w.options()),
-            on_result=self.screen_ended,
+        self.storage.recorder.start(
+            device, plan.path, plan.screen_args(device, self.w.options()), self
         )
-        if self.plan and self.session:
-            self.inputs_label = " + ".join(sources)
-            self.deadline = time.monotonic() + 15
-            self.watch.start()
 
-    def indicate(self, text):
-        self.storage.state.setText(text)
-        self.storage.state.setVisible(bool(text))
-        self.w.nav["Capture"][1].setText("Capture  ●" if text else "Capture")
-        self.w.setWindowTitle("Orbit · " + text if text else "Orbit")
+    def prepare_part(self, path):
+        self.plan = replace(self.plan, path=path)
+        self.failed = self.cancelled = self.screen_done = self.finishing_inputs = False
+        self.offset = None
+        self.deadline = time.monotonic() + 15
 
     def check_screen(self):
         # Do not open live inputs while scrcpy is still trying to connect.
-        if self.plan.path.is_file():
+        if self.storage.recorder.phase not in ("Starting…", "Recording"):
+            self.watch.stop()
+        elif self.plan.path.is_file():
             self.watch.stop()
             if not self.inputs_label:
-                self.indicate("Recording · Close the scrcpy window to save")
                 return
             self.started = time.monotonic()
-            self.indicate("Recording · " + self.inputs_label)
             self.run(self.plan.input_args())
         elif time.monotonic() >= self.deadline:
             self.watch.stop()
-            self.indicate("Waiting for screen · Check scrcpy")
             if self.inputs_label:
                 self.failed = True
                 self.w.say("No screen file after 15 seconds. PC inputs stayed off.", True)
+            else:
+                self.w.say("Still waiting for a screen file. Check scrcpy.", True)
 
     def run(self, args):
         proc = self.worker = self.w.new_process()
@@ -319,12 +312,20 @@ class Creator(QWidget):
         def progress():
             while proc.canReadLine():
                 line = bytes(proc.readLine())
-                if self.offset is None and line.startswith(b"out_time_us="):
+                if (self.exporting or self.offset is None) and line.startswith(b"out_time_us="):
                     try:
                         elapsed = int(line.partition(b"=")[2]) / 1_000_000
                     except ValueError:
                         continue
-                    self.offset = max(0, time.monotonic() - self.started - elapsed)
+                    if self.exporting:
+                        recorder = self.storage.recorder
+                        if recorder.part_duration:
+                            recorder.progress = min(
+                                99, max(0, int(100 * elapsed / recorder.part_duration))
+                            )
+                            recorder.tick()
+                    else:
+                        self.offset = max(0, time.monotonic() - self.started - elapsed)
 
         def finished(ok):
             if self.worker is not proc:
@@ -335,15 +336,15 @@ class Creator(QWidget):
             if self.exporting:
                 self.exporting = False
                 self.complete_export(ok, log)
-            elif not self.screen_done:
+            elif not self.screen_done and not self.finishing_inputs:
                 self.input_error(self.error(log))
             else:
                 self.failed |= not ok
-                self.finalize()
+                if self.screen_done:
+                    self.finalize()
 
         proc.readyReadStandardError.connect(read)
-        if not self.exporting:
-            proc.readyReadStandardOutput.connect(progress)
+        proc.readyReadStandardOutput.connect(progress)
         proc.finished.connect(
             lambda code, status: finished(code == 0 and status == QProcess.ExitStatus.NormalExit)
         )
@@ -360,7 +361,6 @@ class Creator(QWidget):
 
     def input_error(self, reason):
         self.failed = True
-        self.indicate("Screen only · PC inputs stopped")
         self.w.say("PC inputs unavailable. " + reason, True)
 
     def screen_ended(self, ok):
@@ -372,12 +372,20 @@ class Creator(QWidget):
         except OSError:
             self.screen_ok = False
         if self.worker:
-            self.indicate("Finishing PC inputs…")
-            self.stop_worker()
+            self.storage.recorder.set_phase("Finishing inputs…")
+            self.end_inputs()
         else:
-            if self.plan.mic or self.plan.camera:
+            if (self.plan.mic or self.plan.camera) and not self.finishing_inputs:
                 self.failed = True
             self.finalize()
+
+    def end_inputs(self):
+        # scrcpy can spend time disconnecting after the user presses Pause.
+        # Stop local capture immediately and wait for both processes to finish.
+        self.watch.stop()
+        if self.worker and not self.exporting and not self.finishing_inputs:
+            self.finishing_inputs = True
+            self.stop_worker()
 
     def stop_worker(self):
         proc = self.worker
@@ -409,11 +417,11 @@ class Creator(QWidget):
                 return
             self.staged = Path(self.temp.name) / self.plan.edited.name
             self.exporting = True
-            self.indicate("Exporting · Original saved")
-            self.storage.cancel_export.show()
-            self.run(self.plan.export_args(self.offset or 0, self.staged))
+            self.storage.recorder.set_phase("Exporting…")
+            self.w.say("Exporting · Original saved.", path=self.plan.path)
+            self.run(["-progress", "pipe:1", *self.plan.export_args(self.offset or 0, self.staged)])
         else:
-            self.finish("Saved " + self.plan.path.name)
+            self.storage.recorder.part_saved(self.plan.path)
 
     def complete_export(self, ok, log):
         try:
@@ -430,20 +438,16 @@ class Creator(QWidget):
         except OSError as exc:
             self.finish(f"Original kept. Check the export folder: {exc}", True)
             return
-        self.finish("Exported " + self.plan.edited.name)
+        self.storage.recorder.part_saved(self.plan.edited)
 
     def finish(self, message, error=False):
+        self.storage.recorder.finish(message, error, self.plan.path if self.screen_ok else None)
+
+    def reset(self):
         self.plan = None
-        self.indicate("")
-        self.storage.cancel_export.hide()
         self.setEnabled(True)
         self.mic.setChecked(False)
         self.camera.setChecked(False)
-        self.storage.mode.setEnabled(True)
-        self.storage.update_actions()
-        self.storage.update_warning()
-        if not self.w.closing:
-            self.w.say(message, error)
 
     def close_workers(self):
         self.cancel()

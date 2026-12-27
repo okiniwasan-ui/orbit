@@ -2,6 +2,8 @@
 
 import os
 import shlex
+import shutil
+import sys
 import tempfile
 from datetime import datetime
 from pathlib import Path, PurePosixPath
@@ -22,7 +24,8 @@ from PyQt6.QtGui import QDesktopServices, QImageReader
 from PyQt6.QtWidgets import QFileDialog, QListWidget, QListWidgetItem, QMessageBox, QProgressBar
 
 from .core import mirror_args
-from .style import WheelScroll, button, glyph, label, list_hint
+from .recorder import Recorder
+from .style import PathLink, WheelScroll, button, glyph, label, list_hint
 
 ROOT = PurePosixPath("/sdcard")
 DATA = Qt.ItemDataRole.UserRole
@@ -117,6 +120,7 @@ class Storage(QObject):
         self.screenshot_finished.connect(self.finish_shot)
         self.w = window
         self.partial = None
+        self.opening = False
         self.generation = 0
         self.w.add_page("Files", self.files)
         self.w.add_page("Capture", self.captures)
@@ -126,12 +130,14 @@ class Storage(QObject):
         from .ui import row
 
         self.breadcrumb = label("", "subtitle", True)
+        self.up_btn = self.w.needs_device("Up", self.up)
+        self.reload_btn = self.w.needs_device("Reload", self.reload)
         row(
             layout,
-            self.w.needs_device("Up", self.up),
+            self.up_btn,
             self.breadcrumb,
             None,
-            self.w.needs_device("Reload", self.reload),
+            self.reload_btn,
         )
         self.items = DropList()
         self.items.setUniformItemSizes(True)
@@ -158,10 +164,14 @@ class Storage(QObject):
         ).setStretch(0, 1)
 
     def update_actions(self):
+        ready = bool(self.w.device and self.w.device.ready)
+        self.up_btn.setEnabled(ready and self.path != ROOT and not self.loading)
+        self.reload_btn.setEnabled(ready and not self.loading)
+        self.reload_btn.setText("Loading…" if self.loading else "Reload")
         self.shot_btn.setEnabled(
             bool(self.w.device and self.w.device.ready and not self.shot_pending)
         )
-        busy = self.creator and self.creator.plan is not None
+        busy = self.recorder.phase
         self.record_btn.setEnabled(bool(self.w.device and self.w.device.ready and not busy))
         available = self.loaded and self.transfer.isHidden()
         item = self.items.currentItem()
@@ -170,6 +180,7 @@ class Storage(QObject):
 
     def reset(self):
         self.generation += 1
+        self.loading = False
         self.path = ROOT
         self.loaded = False
         self.breadcrumb.setText(str(ROOT))
@@ -190,11 +201,14 @@ class Storage(QObject):
         else:
             self.download(self.w.device)
 
-    def reload(self, device):
+    def reload(self, device, *, announce=True):
+        if self.loading:
+            return
         self.generation += 1
         token = self.generation
         self.items.clear()
         self.loaded = False
+        self.loading = True
         self.breadcrumb.setText(str(self.path))
 
         self.hint("Loading files…")
@@ -203,6 +217,8 @@ class Storage(QObject):
         def display(ok, out, err):
             if token != self.generation:
                 return
+            self.loading = False
+            self.update_actions()
             if not ok:
                 self.hint("Could not open this folder. Go up or reload.")
                 self.w.say(err or "This directory cannot be read.", True)
@@ -216,6 +232,8 @@ class Storage(QObject):
                 self.items.addItem(item)
             self.hint("" if self.items.count() else "This folder is empty.")
             self.update_actions()
+            if announce and self.w.heading.text() == "Files":
+                self.w.say(f"Loaded {self.items.count()} items · {self.path}")
 
         self.w.job("adb", ["-s", device.serial, "shell", "-T", listing_command(self.path)], display)
 
@@ -237,7 +255,11 @@ class Storage(QObject):
             return
         token = self.generation
         file = file or QFileDialog.getOpenFileName(self.w, "Upload a file")[0]
-        if not file or token != self.generation or not Path(file).is_file():
+        if not file or token != self.generation:
+            self.w.say("Upload cancelled.")
+            return
+        if not Path(file).is_file():
+            self.w.say("Choose a single local file to upload.", True)
             return
         name = Path(file).name
         for i in range(self.items.count()):
@@ -253,13 +275,15 @@ class Storage(QObject):
             )
             != QMessageBox.StandardButton.Yes
         ):
+            self.w.say("Upload cancelled.")
             return
         if token != self.generation:
+            self.w.say("The folder changed. Choose the upload destination again.", True)
             return
 
         def done(ok, message):
             if ok and token == self.generation:
-                self.reload(d)
+                self.reload(d, announce=False)
             self.w.say(f"Uploaded {name}" if ok else message, not ok)
 
         self.send(d, ["push", file, destination], done)
@@ -274,6 +298,7 @@ class Storage(QObject):
         source = str(self.path / name)
         target = QFileDialog.getSaveFileName(self.w, "Download file", name.replace(":", "_"))[0]
         if not target or d != self.w.device:
+            self.w.say("Download cancelled.")
             return
         try:
             fd, tmp = tempfile.mkstemp(prefix=".orbit-", dir=Path(target).parent)
@@ -288,7 +313,7 @@ class Storage(QObject):
                 if ok:
                     os.replace(tmp, target)
                     self.partial = None
-                    self.w.say("Downloaded " + name)
+                    self.w.say("Downloaded " + Path(target).name, path=target)
                 else:
                     self.clear_partial()
                     self.w.say(message, True)
@@ -321,7 +346,9 @@ class Storage(QObject):
         self.mode.currentIndexChanged.connect(self.change_mode)
         row(box, label("Screen recording", "subtitle"), None, self.mode)
         self.standard = label(
-            "Uses Mirror settings. Close the scrcpy window to save the MKV.", "caption", True
+            "Uses Mirror settings. Use the desktop controls to pause or save the MKV.",
+            "caption",
+            True,
         )
         box.addWidget(self.standard)
         self.settings_box = box
@@ -330,10 +357,12 @@ class Storage(QObject):
         row(box, self.warning, self.review).setStretch(0, 1)
         self.state = label("", "online", True)
         self.state.hide()
-        self.cancel_export = button("Cancel export", lambda: self.creator.cancel())
+        self.recorder = Recorder(self)
+        self.cancel_export = button("Cancel export", self.recorder.cancel_processing)
         self.cancel_export.hide()
         self.record_btn = self.w.needs_device("Record screen", self.record, True)
-        row(box, self.state, None, self.cancel_export, self.record_btn)
+        row(box, self.state, None, self.recorder.show_btn)
+        row(box, None, self.cancel_export, self.recorder.pause, self.recorder.stop, self.record_btn)
         for key in ("mute", "screen", "readonly"):
             self.w.controls[key].toggled.connect(self.update_warning)
         self.update_warning()
@@ -346,12 +375,14 @@ class Storage(QObject):
             self.shot_btn,
         ).setStretch(0, 1)
         box = card(layout)
-        self.location = label(str(self.folder), "caption", True)
+        self.location = PathLink(self.open_folder)
+        self.location.display(self.folder, self.folder)
+        self.change_btn = button("Change folder", self.choose_folder)
         row(
             box,
             label("Save to", "subtitle"),
             None,
-            button("Change folder", self.choose_folder),
+            self.change_btn,
             button("Open folder", self.open_folder),
         )
         box.addWidget(self.location)
@@ -375,7 +406,7 @@ class Storage(QObject):
         creator = self.creator if self.mode.currentIndex() else None
         options = self.w.options()
         notes = []
-        if not (creator and creator.plan):
+        if not self.recorder.phase:
             if options["mute"]:
                 notes.append("Phone audio won’t be recorded.")
             if (
@@ -400,8 +431,11 @@ class Storage(QObject):
         path = QFileDialog.getExistingDirectory(self.w, "Capture folder", str(self.folder))
         if path:
             self.folder = Path(path)
-            self.location.setText(path)
+            self.location.display(path, path)
             self.w.settings.setValue("captures", path)
+            self.w.say(f"New captures will be saved to {path}.")
+        else:
+            self.w.say("Capture folder unchanged.")
 
     def ensure_folder(self):
         try:
@@ -412,10 +446,79 @@ class Storage(QObject):
             return False
 
     def open_folder(self):
-        if self.ensure_folder() and not QDesktopServices.openUrl(
-            QUrl.fromLocalFile(str(self.folder))
-        ):
-            self.w.say(f"Could not open {self.folder}.", True)
+        if self.ensure_folder():
+            self.reveal(self.folder)
+
+    def reveal(self, path):
+        """Ask the file manager to select a file, never execute the saved file."""
+        if self.opening:
+            self.w.say("Waiting for the file manager…")
+            return
+        path = Path(path).absolute()
+        if not path.exists():
+            self.w.say(f"No longer available: {path}", True)
+            return
+        select = path.is_file()
+        folder = path.parent if select else path
+        self.w.say(f"Opening {folder}…")
+
+        def fallback():
+            # Some desktops associate directories with a search application.
+            if sys.platform.startswith("linux") and (thunar := shutil.which("thunar")):
+                proc = self.w.new_process()
+                proc.setProgram(thunar)
+                proc.setArguments([str(folder)])
+                started, _ = proc.startDetached()
+                proc.deleteLater()
+                if started:
+                    self.w.say(f"Opening folder · {folder}")
+                    return
+            if QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
+                self.w.say(f"Opening folder · {folder}")
+            else:
+                self.w.say(f"Could not open {folder}.", True)
+
+        if sys.platform.startswith("linux") and (program := shutil.which("gdbus")):
+            service = "org.freedesktop.FileManager1"
+            method = "ShowItems" if select else "ShowFolders"
+            args = [
+                "call",
+                "--session",
+                "--dest",
+                service,
+                "--object-path",
+                "/org/freedesktop/FileManager1",
+                "--method",
+                f"{service}.{method}",
+                f'["{path.as_uri()}"]',
+                "",
+            ]
+        elif sys.platform == "darwin" and select:
+            program, args = "/usr/bin/open", ["-R", str(path)]
+        elif sys.platform == "win32" and select:
+            proc = self.w.new_process()
+            proc.setProgram(str(Path(os.environ["WINDIR"]) / "explorer.exe"))
+            proc.setArguments(["/select,", str(path)])
+            started, _ = proc.startDetached()
+            proc.deleteLater()
+            if started:
+                self.w.say(f"Showing {path.name} in {folder}.")
+            else:
+                fallback()
+            return
+        else:
+            fallback()
+            return
+
+        def opened(ok, out, err):
+            self.opening = False
+            if ok:
+                self.w.say(f"Showing {path.name} in {folder}." if select else f"Opened {folder}.")
+            else:
+                fallback()
+
+        self.opening = True
+        self.w.job(program, args, opened, 6000)
 
     def output(self, suffix):
         return self.folder / (datetime.now().strftime("Orbit-%Y%m%d-%H%M%S-%f") + suffix)
@@ -425,12 +528,12 @@ class Storage(QObject):
         if not self.w.closing:
             self.shot_btn.setText("Screenshot")
             self.update_actions()
-            self.w.say(message, error)
+            self.w.say(message, error, path=None if error else self.shot_path)
 
     def shot(self, d):
         if self.shot_pending or not self.ensure_folder():
             return
-        path = self.output(".png")
+        path = self.shot_path = self.output(".png")
         self.shot_pending = True
         self.shot_btn.setText("Capturing…")
         self.update_actions()
@@ -453,9 +556,9 @@ class Storage(QObject):
         self.w.job("adb", ["-s", d.serial, "exec-out", "screencap", "-p"], done)
 
     def record(self, d):
-        if self.ensure_folder():
+        if not self.recorder.phase and self.ensure_folder():
             if self.mode.currentIndex():
                 self.creator.start(d)
                 return
             path = self.output(".mkv")
-            self.w.launch(d, "Recording", mirror_args(d, self.w.options()) + [f"--record={path}"])
+            self.recorder.start(d, path, mirror_args(d, self.w.options()))

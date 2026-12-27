@@ -70,6 +70,8 @@ Use Command for Orbit shortcuts on macOS. Orbit shortcuts are local to the dashb
 
 ## Local data
 
+In the development build, **Activity** shows the last 60 updates, errors and saved locations in memory. Select an entry with a saved file and choose **Show in folder**. Orbit asks the file manager to select the file or opens its parent directory if selection is unsupported. Click the **Save to** path in Capture to open the current folder. Setup paths also open the file manager. These actions leave system file associations unchanged.
+
 Orbit uses Qt's native settings store under `OrbitAndroid/Orbit`. This stores selected tool paths, the last device ID, saved profiles and favorites, the capture folder and an optional wireless endpoint. Pairing codes go to ADB over standard input and are not saved in these preferences. Unchecking the retry box forgets the saved endpoint. ADB manages its own trust records independently.
 
 Screenshots, recordings and exported clips remain in your chosen folder, normally `Videos/Orbit` or `Movies/Orbit`. Delete them with your file manager. A desktop shortcut contains the device identifier and package. Replay keeps temporary, silent video segments under `orbit-replay-*` until you stop; if Orbit crashes, remove leftover directories after closing all sessions. A cropped window can show unrelated content if the phone changes screens. Turning the physical display off does not lock the device.

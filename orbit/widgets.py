@@ -113,7 +113,8 @@ class Widgets:
                 True,
             )
         )
-        controls.addWidget(self.w.needs_device("Get preview", self.capture))
+        self.preview_btn = self.w.needs_device("Get preview", self.capture)
+        controls.addWidget(self.preview_btn)
         controls.addWidget(divider())
         self.details = label("", "kicker", True)
         controls.addWidget(self.details)
@@ -131,6 +132,7 @@ class Widgets:
 
     def reset(self):
         self.generation += 1
+        self.loading = False
         self.preview.load(None)
         self.selection(None)
 
@@ -150,30 +152,46 @@ class Widgets:
         self.update_pin()
 
     def update_pin(self):
+        self.preview_btn.setEnabled(
+            bool(self.w.device and self.w.device.ready and not self.loading)
+        )
+        self.preview_btn.setText("Capturing…" if self.loading else "Get preview")
         self.pin_btn.setEnabled(bool(self.spec and self.w.device and self.w.device.ready))
 
     def capture(self, d):
         self.reset()
         token = self.generation
+        self.loading = True
+        self.update_pin()
+        self.details.setText("Reading display orientation…")
 
         def got_image(ok, out, err):
             if token != self.generation:
                 return
+            self.loading = False
+            self.update_pin()
             image = QPixmap()
             if not ok or not image.loadFromData(out, "PNG"):
+                self.details.setText("Preview unavailable. Try again.")
                 self.w.say(err or "Could not load preview.", True)
                 return
             self.preview.load(image)
             self.details.setText("Drag to select an area.")
+            self.w.say(f"Preview ready · {image.width()} × {image.height()} pixels.")
 
         def info(ok, out, err):
             if token != self.generation:
                 return
             match = re.search(rb"mCurrentOrientation=([0-3])\b", out)
             if not match:
-                self.w.say("Couldn't determine screen orientation on this Android build.", True)
+                got_image(
+                    False,
+                    b"",
+                    err or "Couldn't determine screen orientation on this Android build.",
+                )
                 return
             self.rotated = int(match[1]) % 2 == 1
+            self.details.setText("Getting preview…")
             self.w.job("adb", ["-s", d.serial, "exec-out", "screencap", "-p"], got_image)
 
         self.w.job("adb", ["-s", d.serial, "shell", "dumpsys", "display"], info)

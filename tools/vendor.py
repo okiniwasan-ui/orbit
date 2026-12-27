@@ -74,9 +74,9 @@ def compile_media(windows):
         "--disable-everything",
         "--enable-ffmpeg",
         "--enable-protocol=file,pipe",
-        "--enable-demuxer=matroska,concat",
-        "--enable-muxer=matroska,segment",
-        "--enable-parser=h264",
+        "--enable-demuxer=matroska,concat,mov",
+        "--enable-muxer=matroska,segment,mp4",
+        "--enable-parser=h264,hevc,av1,opus,aac",
         "--enable-decoder=h264",
         "--enable-bsf=extract_extradata,h264_mp4toannexb",
     ]

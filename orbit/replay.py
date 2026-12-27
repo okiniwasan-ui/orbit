@@ -295,6 +295,7 @@ class Replay:
             return
         staged = Path(self.staging.name) / path.name
         self.exporting = True
+        self.w.say(f"Saving the last {self.duration.currentData()} seconds available…")
         self.save.setText("Saving…")
         self.save.setEnabled(False)
 
@@ -308,7 +309,7 @@ class Replay:
                     if path.exists():
                         raise FileExistsError(f"File already exists: {path.name}")
                     staged.rename(path)
-                self.w.say("Saved " + path.name)
+                self.w.say("Saved " + path.name, path=path)
             except OSError as exc:
                 self.w.say(exc, True)
             self.staging = None
@@ -337,6 +338,8 @@ class Replay:
 
     def stop(self):
         if self.process in self.w.sessions:
+            self.stop_btn.setEnabled(False)
+            self.indicator.setText("Stopping replay…")
             self.w.stop(self.process)
 
     def ended(self):

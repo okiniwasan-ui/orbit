@@ -5,7 +5,11 @@
 1. Connect over USB. In **Mirror**, choose your codec. Leave **Mute mirror audio** off to request phone audio. If Capture warns that audio is off or the phone screen will turn off, choose **Review settings** to check the switch before recording. Start with H.264 for compatibility.
 2. In **Capture**, check the save folder. Switch **Standard** to **Creator**. Start with **Native**, **60 fps**, **40 Mbps** and **MKV**. The estimate shows video size at the requested rate. At 40 Mbps allow about 3 GB per ten minutes, plus audio, inputs and edits.
 3. If you play on the phone, clear **Video preview** to skip desktop video decoding and rendering. This also disables control, gamepad forwarding and screen-off for this recording. Leave **PC studio** off for direct recording.
-4. Choose **Record screen**. A scrcpy window opens even with video preview off. **Close that window normally to finish the file.** Forced stops, rotation and disconnects can leave incomplete recordings, especially MP4. Open the folder and check motion, sync and sound.
+4. Choose **Record screen**. The floating desktop controls show elapsed recording time, even with video preview off. **Stop & Save** finishes this recording. Closing the scrcpy window normally also works. Closing just the controls hides them; reopen them from **Capture → Show controls** or **Sessions**.
+
+**Pause** closes the current scrcpy window and stops the selected PC inputs. With PC studio, wait for the segment export to finish. **Resume** opens another segment with the original device and settings and restarts any inputs you confirmed. The timer excludes pauses. Choose **Stop & Save** while paused to finish without restarting capture.
+
+For multiple segments, Orbit uses FFmpeg to write a `-joined` file without another encode. Keep enough free space for both the joined file and the segments. If FFmpeg is unavailable, the join fails, or you cancel the join, the segments stay in the capture folder. Use **Show in folder** to find the result. Check motion, sync and sound before deleting any segments. Forced stops, rotation and disconnects can leave incomplete recordings, especially MP4.
 
 Changing Creator settings leaves your Mirror profile alone. Standard uses the Mirror settings and saves an MKV. Creator uses the Mirror codec, audio and applicable control settings, with its own quality controls.
 

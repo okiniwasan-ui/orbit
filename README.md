@@ -68,7 +68,7 @@ Open **Apps**, search by name and double-click a row. Orbit requests a resizable
 
 Use **Files** to browse shared storage, drop one file into the current folder, or download a selected file. Android may restrict some directories. Uploads copy APKs as files. Check the phone and destination before confirming. **Capture** saves PNG screenshots and MKV recordings to the chosen local folder. Close the scrcpy window normally to finalize a recording.
 
-**Source preview only.** [Creator recording](docs/creator.md) adds custom quality, MP4 and optional PC audio and webcam tools on the main branch. The v1.1.0 installers above use the standard recorder.
+**Source preview only.** [Creator recording](docs/creator.md) adds custom quality, MP4 and optional PC audio and webcam tools on the main branch. Both recording modes now include a floating timer, **Pause**, **Resume** and **Stop & Save**. FFmpeg joins resumed parts and keeps the segments. Open **Activity** for recent actions and saved file locations. The v1.1.0 installers above use the earlier standard recorder.
 
 ## Live widgets
 
