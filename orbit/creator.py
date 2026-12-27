@@ -187,7 +187,7 @@ class Creator(QWidget):
             notes.append("Desktop video decoding and controls off. Play on your phone.")
         self.hint.setText(
             " ".join(notes)
-            or "Uses Mirror codec and audio. Android encodes the screen. Actual quality varies."
+            or "Android encodes the video. Mirror sets the codec and audio."
         )
 
     def make_plan(self):
@@ -256,6 +256,7 @@ class Creator(QWidget):
         self.storage.mode.setEnabled(False)
         self.setEnabled(False)
         self.storage.update_actions()
+        self.storage.update_warning()
         self.indicate("Starting…")
         self.session = self.w.launch(
             device,
@@ -424,6 +425,7 @@ class Creator(QWidget):
         self.camera.setChecked(False)
         self.storage.mode.setEnabled(True)
         self.storage.update_actions()
+        self.storage.update_warning()
         if not self.w.closing:
             self.w.say(message, error)
 

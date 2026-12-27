@@ -311,12 +311,18 @@ class Storage(QObject):
         )
         box.addWidget(self.standard)
         self.settings_box = box
+        self.warning = label("", "error", True)
+        self.review = button("Review settings", self.review_settings)
+        row(box, self.warning, self.review).setStretch(0, 1)
         self.state = label("", "online", True)
         self.state.hide()
         self.cancel_export = button("Cancel export", lambda: self.creator.cancel())
         self.cancel_export.hide()
         self.record_btn = self.w.needs_device("Record screen", self.record, True)
         row(box, self.state, None, self.cancel_export, self.record_btn)
+        for key in ("mute", "screen", "readonly"):
+            self.w.controls[key].toggled.connect(self.update_warning)
+        self.update_warning()
         self.shot_btn = self.w.needs_device("Screenshot", self.shot)
         self.shot_btn.setIcon(glyph("Capture"))
         row(
@@ -343,9 +349,36 @@ class Storage(QObject):
 
             self.creator = Creator(self)
             self.settings_box.insertWidget(2, self.creator)
+            self.creator.preview.toggled.connect(self.update_warning)
         self.standard.setVisible(not index)
         if self.creator:
             self.creator.setVisible(bool(index))
+        self.update_warning()
+
+    def update_warning(self):
+        # Only describe the next recording. A running session has its own
+        # settings even if another device profile is loaded while it runs.
+        creator = self.creator if self.mode.currentIndex() else None
+        options = self.w.options()
+        notes = []
+        if not (creator and creator.plan):
+            if options["mute"]:
+                notes.append("Phone audio won’t be recorded.")
+            if options["screen"] and not options["readonly"] and (
+                not creator or creator.preview.isChecked()
+            ):
+                notes.append("The phone screen will turn off.")
+        message = " ".join(notes)
+        self.warning.setText(message)
+        self.record_btn.setAccessibleDescription(message)
+        self.warning.setVisible(bool(message))
+        self.review.setVisible(bool(message))
+
+    def review_settings(self):
+        self.w.go("Mirror")
+        control = self.w.controls["mute" if self.w.options()["mute"] else "screen"]
+        control.setFocus()
+        self.w.stack.currentWidget().ensureWidgetVisible(control)
 
     def choose_folder(self):
         path = QFileDialog.getExistingDirectory(self.w, "Capture folder", str(self.folder))

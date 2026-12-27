@@ -540,6 +540,61 @@ class DesktopTests(unittest.TestCase):
         self.app.processEvents()
         return w.storage.creator
 
+    def test_capture_warns_about_effective_mirror_settings_before_recording(self):
+        w = self.window
+        w.profiles["demo"] = {"mute": True, "screen": True}
+        self.connect(b"demo device model:Test")
+        w.go("Capture")
+        w.show()
+        w.resize(800, 580)
+        self.app.processEvents()
+        storage = w.storage
+        self.assertIsNone(storage.creator)
+        self.assertTrue(storage.warning.isVisible())
+        self.assertIn("audio", storage.warning.text())
+        self.assertIn("screen", storage.warning.text())
+        self.assertEqual(storage.record_btn.accessibleDescription(), storage.warning.text())
+        storage.review.click()
+        self.assertEqual(w.heading.text(), "Mirror")
+        self.assertIs(w.focusWidget(), w.controls["mute"])
+        self.assertTrue(w.options()["mute"])
+        w.controls["mute"].click()
+        w.go("Capture")
+        storage.mode.setCurrentIndex(1)
+        creator = storage.creator
+        self.assertNotIn("audio", storage.warning.text())
+        storage.review.click()
+        self.assertIs(w.focusWidget(), w.controls["screen"])
+        w.go("Capture")
+        w.controls["readonly"].click()
+        self.assertTrue(storage.warning.isHidden())
+        w.controls["readonly"].click()
+        self.assertIn("screen", storage.warning.text())
+        creator.preview.click()
+        self.assertTrue(storage.review.isHidden())
+        self.assertEqual(storage.record_btn.accessibleDescription(), "")
+        w.controls["mute"].click()
+        self.app.processEvents()
+        self.assertIn("audio", storage.warning.text())
+        self.assertNotIn("screen", storage.warning.text())
+        self.assertEqual(w.stack.currentWidget().horizontalScrollBar().maximum(), 0)
+        storage.mode.setCurrentIndex(0)
+        self.assertIn("screen", storage.warning.text())
+        storage.mode.setCurrentIndex(1)
+        storage.folder = Path(self.config.name)
+        with patch.object(w, "launch") as launch:
+            storage.record_btn.click()
+            args = launch.call_args.args[2]
+            self.assertIn("--no-audio", args)
+            self.assertNotIn("--turn-screen-off", args)
+            self.assertTrue(storage.warning.isHidden())
+            self.connect(b"other device")
+            launch.call_args.kwargs["on_result"](False)
+        self.assertTrue(storage.warning.isHidden())
+        self.connect(b"demo device model:Test")
+        self.assertIn("audio", storage.warning.text())
+        self.assertNotIn("screen", storage.warning.text())
+
     def test_standard_stays_light_and_creator_does_not_modify_mirror(self):
         w = self.window
         self.connect(b"demo device model:Test")

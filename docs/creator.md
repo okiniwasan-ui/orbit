@@ -2,7 +2,7 @@
 
 **Main branch preview.** The v1.1.0 installers do not include these controls. Follow the [source setup](guide.md#python-installation) with scrcpy 5.2. Use a trusted computer and an authorized test phone. Try a short clip before a long session.
 
-1. Connect over USB. In **Mirror**, choose your codec and check **Mute mirror audio**. Leave mute off to include game sound. Start with H.264 for compatibility.
+1. Connect over USB. In **Mirror**, choose your codec. Leave **Mute mirror audio** off to request game sound. If Capture warns that audio is off or the phone screen will turn off, choose **Review settings** to check the switch before recording. Start with H.264 for compatibility.
 2. In **Capture**, check the save folder. Switch **Standard** to **Creator**. Start with **Native**, **60 fps**, **40 Mbps** and **MKV**. The estimate shows video size at the requested rate. At 40 Mbps allow about 3 GB per ten minutes, plus audio, inputs and edits.
 3. If you play on the phone, clear **Video preview** to skip desktop video decoding and rendering. This also disables control, gamepad forwarding and screen-off for this recording. Leave **PC studio** off for direct recording.
 4. Choose **Record screen**. A scrcpy window opens even with video preview off. **Close that window normally to finish the file.** Forced stops, rotation and disconnects can leave incomplete recordings, especially MP4. Open the folder and check motion, sync and sound.

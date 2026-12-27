@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Capture warns when Mirror settings would exclude phone audio or turn off the phone screen. Choose **Review settings** to jump to the relevant switch.
+
 - [Creator recording](docs/creator.md) adds native or custom size, a 1–120 Mbps video target, frame limits up to 120 fps or unlimited, MKV or MP4, and a preview switch to skip desktop video decoding. Standard recording remains the default.
 - Optional PC studio saves commentary and webcam footage separately and can export an audio mix or webcam overlay after the session. This requires a full external FFmpeg build. The original screen file stays intact.
 - Replay can use Creator quality with a temporary space check. On Windows, a slow replay writer now puts backpressure on the video pipe to limit queued memory.
