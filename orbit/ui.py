@@ -147,7 +147,7 @@ class Orbit(QMainWindow):
         )
         row(self.sidebar, icon, label("Orbit", "brand"), None)
         self.sidebar.addSpacing(27)
-        body = QVBoxLayout()
+        self.body = body = QVBoxLayout()
         root.addLayout(body, 1)
         body.setContentsMargins(30, 25, 30, 10)
         body.setSpacing(16)
@@ -178,7 +178,9 @@ class Orbit(QMainWindow):
         self.header = row(body, self.heading, None, self.picker, refresh, self.running)
         self.stack = QStackedWidget()
         self.stack.setMinimumWidth(540)
-        self.setMinimumHeight(580)
+        # A full-width heading must not block the resize event that switches
+        # to the compact header, even when the current page has a long title.
+        self.setMinimumSize(790, 580)
         body.addWidget(self.stack, 1)
         self.status = label("Looking for devices…", "notice", True)
         # A long path or tool error must not force the window wider than the display.
@@ -220,6 +222,10 @@ class Orbit(QMainWindow):
         self.sidebar.addSpacing(6)
         self.add_page("Setup", self.setup)
         self.sidebar.addWidget(label("    v" + __version__, "version"))
+        self.panel_margins = [
+            (panel.layout(), panel.layout().contentsMargins())
+            for panel in self.stack.findChildren(QFrame, "card")
+        ]
         self.go("Mirror")
         self.select()
         for keys, callback in [
@@ -560,6 +566,16 @@ class Orbit(QMainWindow):
         narrow = self.width() < 900
         if narrow != getattr(self, "narrow", False):
             self.narrow = narrow
+            # Keep the same minimum window width, giving compact pages the
+            # space normally reserved for the outer and inner margins.
+            side = 12 if narrow else 30
+            self.body.setContentsMargins(side, 25, side, 10)
+            self.stack.setMinimumWidth(600 - 2 * side)
+            for layout, margins in self.panel_margins:
+                if narrow:
+                    layout.setContentsMargins(12, margins.top(), 12, margins.bottom())
+                else:
+                    layout.setContentsMargins(margins)
             self.heading.setStyleSheet("font-size: 22px;" if narrow else "")
             self.update_sessions_button()
         compact = self.height() < 700

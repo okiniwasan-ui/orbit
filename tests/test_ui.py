@@ -90,6 +90,9 @@ class DesktopTests(unittest.TestCase):
                         )
                     ],
                 )
+                self.assertLessEqual(w.header.minimumSize().width(), w.stack.width())
+                self.assertGreaterEqual(w.heading.width(), w.heading.minimumSizeHint().width())
+                self.assertGreaterEqual(w.running.width(), w.running.minimumSizeHint().width())
                 self.assertEqual(w.status.toolTip(), message)
 
     def test_all_mirror_choices_round_trip_and_launch(self):
@@ -1005,6 +1008,8 @@ class DesktopTests(unittest.TestCase):
         def check_fit():
             from PyQt6.QtWidgets import QWidget
 
+            # The Creator grid and the scroll area resize in separate layout passes.
+            QTest.qWait(30)
             self.assertEqual(
                 page.horizontalScrollBar().maximum(),
                 0,
@@ -1046,6 +1051,25 @@ class DesktopTests(unittest.TestCase):
         self.assertIsNone(creator.plan)
         self.assertTrue(w.storage.record_btn.isEnabled())
         self.assertTrue(w.status.text().startswith("Saved"))
+
+    def test_capture_fits_compact_windows_with_wide_studio_controls(self):
+        w = self.window
+        creator = self.open_creator()
+        creator.studio.click()
+        # The Windows offscreen font needs 538 px for the PC export row alone.
+        creator.setMinimumWidth(538)
+        w.show()
+        page = w.stack.currentWidget()
+        original = w.storage.settings_box.contentsMargins()
+        for width in (800, 1040, 790, 1040):
+            with self.subTest(width=width):
+                w.resize(width, 580)
+                QTest.qWait(30)
+                self.assertEqual(w.width(), width)
+                self.assertEqual(page.horizontalScrollBar().maximum(), 0)
+                self.assertGreaterEqual(creator.width(), 538)
+                if width == 1040:
+                    self.assertEqual(w.storage.settings_box.contentsMargins(), original)
 
     def test_replay_quality_requires_opt_in_and_checks_space(self):
         w = self.window
