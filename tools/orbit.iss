@@ -4,6 +4,7 @@
 AppId=io.github.okiniwasan_ui.Orbit
 AppName=Orbit
 AppVersion={#OrbitVersion}
+VersionInfoVersion={#OrbitVersion}.0
 AppPublisher=Orbit
 AppPublisherURL=https://github.com/okiniwasan-ui/orbit
 DefaultDirName={localappdata}\Programs\Orbit

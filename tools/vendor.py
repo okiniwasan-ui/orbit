@@ -1,4 +1,4 @@
-"""Fetch upstream archives with pinned digests. Build the replay CLI from source."""
+"""Fetch pinned upstream tools. Build the local replay and recording CLI from source."""
 
 import hashlib
 import os
@@ -88,6 +88,9 @@ def compile_media(windows):
             "--arch=x86_64",
             "--extra-ldflags=-static",
         ]
+    elif sys.platform == "darwin":
+        # Match the Qt 6.11 deployment target even on newer build hosts.
+        os.environ["MACOSX_DEPLOYMENT_TARGET"] = "13.0"
     subprocess.run(["./configure", *flags], cwd=folder, check=True)
     name = "ffmpeg.exe" if windows else "ffmpeg"
     subprocess.run(["make", "-j", str(min(os.cpu_count() or 2, 6)), name], cwd=folder, check=True)

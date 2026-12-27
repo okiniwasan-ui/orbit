@@ -402,7 +402,7 @@ class Orbit(QMainWindow):
     def show_path(self, key):
         path = self.tools[key]
         if not path:
-            text = "Missing · needed for replay" if key == "ffmpeg" else "Missing"
+            text = "Missing · needed for replay and joining clips" if key == "ffmpeg" else "Missing"
         elif path == bundled_tool(key):
             text = "Included with Orbit"
         else:
@@ -1162,11 +1162,13 @@ class Orbit(QMainWindow):
             pass
         self.replay.close()
         self.storage.clear_partial()
-        self.storage.screenshots.waitForDone()
+        self.storage.local_jobs.waitForDone()
 
 
 def application():
     app = QApplication(sys.argv)
+    app.setApplicationName("Orbit")
+    app.setApplicationVersion(__version__)
     app.setStyle("Fusion")
     # Use locally installed faces only. Keep the desktop default as a fallback.
     font = app.font()
@@ -1181,6 +1183,10 @@ def application():
 
 
 def main():
+    if sys.argv[1:] == ["--version"]:
+        if sys.stdout is not None:
+            print(f"Orbit {__version__}")
+        return 0
     app = application()
     window = Orbit()
     app.aboutToQuit.connect(window.shutdown)

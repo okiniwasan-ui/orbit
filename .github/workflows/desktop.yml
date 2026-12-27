@@ -10,7 +10,7 @@ on:
         type: choice
         required: true
         default: all
-        options: [all, ubuntu-22.04, windows-2025, macos-26, macos-26-intel]
+        options: [all, ubuntu-22.04, windows-2025, macos-26, macos-15, macos-26-intel]
       draft:
         description: Attach all tested packages to a draft release for this version
         type: boolean

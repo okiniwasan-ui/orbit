@@ -1,5 +1,6 @@
 """Desktop recording controls shared by Standard and Creator."""
 
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -84,12 +85,16 @@ class Recorder:
         self.storage.update_actions()
         self.storage.update_warning()
         self.timer.start(200)
-        self.session = self.w.launch(
+        session = self.w.launch(
             self.device,
             "Creator recording" if self.creator else "Recording",
             [*self.args, f"--record={path}"],
             on_result=self.ended,
         )
+        # A missing executable can report FailedToStart inside QProcess.start().
+        if not self.phase:
+            return
+        self.session = session
         if self.creator and self.session:
             self.creator.session = self.session
             self.creator.watch.start()
@@ -178,6 +183,16 @@ class Recorder:
             proc.started.connect(proc.terminate)
         else:
             proc.terminate()
+
+        if sys.platform == "win32":
+            # QProcess posts WM_CLOSE. A very early Stop can precede scrcpy's
+            # SDL window, even if the process and recording file already exist.
+            def retry_close():
+                if self.session is proc and proc.state() == QProcess.ProcessState.Running:
+                    proc.terminate()
+
+            for delay in (500, 1500, 3000, 6000, 12000):
+                QTimer.singleShot(delay, retry_close)
 
         def slow():
             if self.session is proc:

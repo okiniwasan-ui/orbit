@@ -133,11 +133,12 @@ def button(text, action, primary=False):
     return widget
 
 
-def logo():
-    pix = QPixmap(128, 128)
+def logo(size=128):
+    pix = QPixmap(size, size)
     pix.fill(Qt.GlobalColor.transparent)
     p = QPainter(pix)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.scale(size / 128, size / 128)
     p.translate(64, 64)
     p.rotate(-35)
     p.setPen(QPen(QColor("#a597ff"), 8))

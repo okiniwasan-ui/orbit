@@ -33,14 +33,37 @@ def create_icon():
     app = QApplication([])
     icon = ROOT / "build/orbit.png"
     icon.parent.mkdir(parents=True, exist_ok=True)
-    if not logo().save(str(icon)):
+    size = {"darwin": 1024, "win32": 256}.get(sys.platform, 128)
+    if not logo(size).save(str(icon)):
         raise RuntimeError("Failed to render the Orbit logo")
-    if os.name == "nt":
+    if sys.platform in ("win32", "darwin"):
         from PIL import Image
 
-        Image.open(icon).save(icon.with_suffix(".ico"))
+        with Image.open(icon) as image:
+            image.save(icon.with_suffix(".ico" if os.name == "nt" else ".icns"))
     app.quit()
     return icon
+
+
+def windows_version():
+    """Set the version shown in Explorer on the installed Orbit.exe."""
+    from packaging.version import Version
+
+    numbers = (*Version(__version__).release, 0)
+    path = ROOT / "build" / "windows-version.txt"
+    path.write_text(
+        f"""VSVersionInfo(
+    ffi=FixedFileInfo(filevers={numbers}, prodvers={numbers}, OS=0x40004, fileType=1),
+    kids=[StringFileInfo([StringTable('040904b0', [
+        StringStruct('FileDescription', 'Orbit Android desktop companion'),
+        StringStruct('FileVersion', '{__version__}'),
+        StringStruct('OriginalFilename', 'Orbit.exe'),
+        StringStruct('ProductName', 'Orbit'),
+        StringStruct('ProductVersion', '{__version__}')
+    ])]), VarFileInfo([VarStruct('Translation', [1033, 1200])])])""",
+        encoding="utf-8",
+    )
+    return path
 
 
 def windows_installer():
@@ -75,9 +98,19 @@ def macos_image(bundle):
     # macOS attributes an external capture helper's permission request to the app.
     plist = bundle / "Contents/Info.plist"
     info = plistlib.loads(plist.read_bytes())
+    info["CFBundleShortVersionString"] = info["CFBundleVersion"] = __version__
+    info["LSMinimumSystemVersion"] = "13.0"
     info["NSCameraUsageDescription"] = "Record your selected webcam for a Creator overlay."
     info["NSMicrophoneUsageDescription"] = "Record your selected microphone for Creator commentary."
     plist.write_bytes(plistlib.dumps(info))
+    tools = bundle / "Contents/Resources/tools"
+    for binary in [
+        bundle / "Contents/MacOS/Orbit",
+        tools / "adb",
+        tools / "scrcpy",
+        tools / "ffmpeg",
+    ]:
+        subprocess.run(["lipo", binary, "-verify_arch", platform.machine()], check=True)
     subprocess.run(["codesign", "--force", "--deep", "--sign", "-", str(bundle)], check=True)
     stage = ROOT / "build" / "disk-image"
     if stage.exists():
@@ -91,6 +124,19 @@ def macos_image(bundle):
         check=True,
     )
     subprocess.run(["hdiutil", "verify", dest], check=True)
+    mount = ROOT / "build" / "mounted-image"
+    mount.mkdir(exist_ok=True)
+    subprocess.run(
+        ["hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", mount, dest],
+        check=True,
+        timeout=90,
+    )
+    try:
+        app = mount / "Orbit.app"
+        subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
+        subprocess.run([app / "Contents/MacOS/Orbit", "--smoke-test"], check=True, timeout=60)
+    finally:
+        subprocess.run(["hdiutil", "detach", mount], check=True, timeout=60)
 
 
 def build():
@@ -117,7 +163,14 @@ def build():
         "tools/desktop.py",
     ]
     if system == "Windows":
-        args[3:3] = ["--icon", str(icon.with_suffix(".ico"))]
+        args[3:3] = [
+            "--icon",
+            str(icon.with_suffix(".ico")),
+            "--version-file",
+            str(windows_version()),
+        ]
+    elif system == "Darwin":
+        args[3:3] = ["--icon", str(icon.with_suffix(".icns"))]
     subprocess.run(args, check=True)
     bundle = dist / ("Orbit.app" if system == "Darwin" else "Orbit")
     if system == "Linux":

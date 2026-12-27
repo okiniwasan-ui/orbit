@@ -9,7 +9,7 @@ from pathlib import Path
 from PyQt6.QtCore import QSettings
 
 from orbit.apps import app_args
-from orbit.core import binary, bundled_tool, external_environment
+from orbit.core import Device, binary, bundled_tool, external_environment
 from orbit.ui import Orbit, application, main
 
 
@@ -28,6 +28,10 @@ def smoke():
             # Packaging checks must never enumerate devices on the build host.
             pass
 
+        def launch(self, *args, **kwargs):
+            # Exercise the packaged controls without opening scrcpy or any inputs.
+            return self.new_process()
+
     app = application()
     with tempfile.TemporaryDirectory() as folder:
         window = OfflineWindow(
@@ -40,6 +44,22 @@ def smoke():
             if window.grab().isNull() or window.heading.text() != page:
                 raise RuntimeError(f"Unable to render {page}")
         window.go("Capture")
+        storage = window.storage
+        storage.folder = Path(folder)
+        storage.record(Device("test", "device", "Offline device"))
+        recorder = storage.recorder
+        recorder.path.write_bytes(b"simulated clip")
+        recorder.tick()
+        app.processEvents()
+        if not recorder.floating_pause.isEnabled() or recorder.toolbar.grab().isNull():
+            raise RuntimeError("Unable to render recording controls")
+        recorder.floating_pause.click()
+        recorder.ended(True)
+        if recorder.phase != "Paused" or not recorder.floating_stop.isEnabled():
+            raise RuntimeError("Unable to pause a recording")
+        recorder.floating_stop.click()
+        if recorder.phase or window.result_path != recorder.path or window.reveal_btn.isHidden():
+            raise RuntimeError("Unable to finish a paused recording")
         window.storage.mode.setCurrentIndex(1)
         window.storage.creator.studio.setChecked(True)
         app.processEvents()

@@ -110,14 +110,36 @@ def save_screenshot(data, path):
     )
 
 
+def select_in_explorer(path):
+    """Use a Windows shell item so commas, spaces and Unicode stay part of the name."""
+    import ctypes
+
+    ole = ctypes.windll.ole32
+    shell = ctypes.windll.shell32
+    if ole.CoInitialize(None) < 0:
+        return False
+    item = ctypes.c_void_p()
+    try:
+        if shell.SHParseDisplayName(str(path), None, ctypes.byref(item), 0, None) != 0:
+            return False
+        # With zero children, Windows opens the parent and selects this exact item.
+        return shell.SHOpenFolderAndSelectItems(item, 0, None, 0) == 0
+    finally:
+        if item:
+            ole.CoTaskMemFree(item)
+        ole.CoUninitialize()
+
+
 class Storage(QObject):
     screenshot_finished = pyqtSignal(str, bool)
+    explorer_finished = pyqtSignal(object, bool)
 
     def __init__(self, window):
         super().__init__(window)
-        self.screenshots = QThreadPool(self)
+        self.local_jobs = QThreadPool(self)
         self.shot_pending = False
         self.screenshot_finished.connect(self.finish_shot)
+        self.explorer_finished.connect(self.explorer_result)
         self.w = window
         self.partial = None
         self.opening = False
@@ -449,6 +471,21 @@ class Storage(QObject):
         if self.ensure_folder():
             self.reveal(self.folder)
 
+    def explorer_result(self, path, ok):
+        self.opening = False
+        if self.w.closing:
+            return
+        if ok:
+            self.w.say(f"Showing {path.name} in {path.parent}.")
+        else:
+            self.open_directory(path.parent)
+
+    def open_directory(self, folder):
+        if folder.is_dir() and QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
+            self.w.say(f"Opening folder · {folder}")
+        else:
+            self.w.say(f"Could not open {folder}.", True)
+
     def reveal(self, path):
         """Ask the file manager to select a file, never execute the saved file."""
         if self.opening:
@@ -473,10 +510,7 @@ class Storage(QObject):
                 if started:
                     self.w.say(f"Opening folder · {folder}")
                     return
-            if QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
-                self.w.say(f"Opening folder · {folder}")
-            else:
-                self.w.say(f"Could not open {folder}.", True)
+            self.open_directory(folder)
 
         if sys.platform.startswith("linux") and (program := shutil.which("gdbus")):
             service = "org.freedesktop.FileManager1"
@@ -496,15 +530,16 @@ class Storage(QObject):
         elif sys.platform == "darwin" and select:
             program, args = "/usr/bin/open", ["-R", str(path)]
         elif sys.platform == "win32" and select:
-            proc = self.w.new_process()
-            proc.setProgram(str(Path(os.environ["WINDIR"]) / "explorer.exe"))
-            proc.setArguments(["/select,", str(path)])
-            started, _ = proc.startDetached()
-            proc.deleteLater()
-            if started:
-                self.w.say(f"Showing {path.name} in {folder}.")
-            else:
-                fallback()
+
+            def select_file():
+                try:
+                    ok = select_in_explorer(path)
+                except OSError:
+                    ok = False
+                self.explorer_finished.emit(path, ok)
+
+            self.opening = True
+            self.local_jobs.start(select_file)
             return
         else:
             fallback()
@@ -551,7 +586,7 @@ class Storage(QObject):
                 self.finish_shot(err or "Could not capture the screen.", True)
                 return
             self.shot_btn.setText("Saving…")
-            self.screenshots.start(lambda: write(out))
+            self.local_jobs.start(lambda: write(out))
 
         self.w.job("adb", ["-s", d.serial, "exec-out", "screencap", "-p"], done)
 

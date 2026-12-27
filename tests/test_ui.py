@@ -1,5 +1,6 @@
 import os
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -497,7 +498,7 @@ class DesktopTests(unittest.TestCase):
                 self.connect(b"")
             finally:
                 resume.set()
-                self.assertTrue(storage.screenshots.waitForDone(5000))
+                self.assertTrue(storage.local_jobs.waitForDone(5000))
         self.app.processEvents()
         self.assertFalse(storage.shot_btn.isEnabled())
         self.assertTrue(w.status.text().startswith("Saved "))
@@ -515,7 +516,7 @@ class DesktopTests(unittest.TestCase):
             with patch.object(w, "job") as job:
                 storage.shot_btn.click()
                 job.call_args.args[2](ok, data, error)
-                self.assertTrue(storage.screenshots.waitForDone(5000))
+                self.assertTrue(storage.local_jobs.waitForDone(5000))
                 self.app.processEvents()
                 self.assertTrue(storage.shot_btn.isEnabled())
                 self.assertEqual(storage.shot_btn.text(), "Screenshot")
@@ -1198,6 +1199,51 @@ class DesktopTests(unittest.TestCase):
             self.assertFalse(s.record_btn.isEnabled())
             self.assertTrue(s.change_btn.isEnabled())
 
+    def test_pause_gracefully_closes_the_native_child_before_reporting_saved(self):
+        w = self.window
+        self.addCleanup(w.shutdown)
+        self.connect(b"demo device")
+        w.tools["scrcpy"] = sys.executable
+        w.storage.folder = Path(self.config.name) / "recording #1"
+        recorder = w.storage.recorder
+        launch = w.launch
+        script = str(Path(__file__).with_name("recording_window.py").resolve())
+
+        def start(device, name, args, **kw):
+            return launch(device, name, [script, *args], **kw)
+
+        with patch.object(w, "launch", side_effect=start):
+            w.storage.record_btn.click()
+            deadline = time.monotonic() + 8
+            while recorder.phase == "Starting…" and time.monotonic() < deadline:
+                QTest.qWait(30)
+            self.assertEqual(recorder.phase, "Recording", w.status.text())
+            recorder.floating_pause.click()
+            deadline = time.monotonic() + 8
+            while recorder.phase == "Pausing…" and time.monotonic() < deadline:
+                QTest.qWait(30)
+            self.assertEqual(recorder.phase, "Paused", w.status.text())
+            self.assertEqual(recorder.path.read_bytes(), b"finalized")
+            self.assertFalse(w.sessions)
+            recorder.floating_stop.click()
+            self.assertEqual(w.result_path, recorder.path)
+
+    def test_recording_missing_executable_clears_the_session_and_toolbar(self):
+        w = self.window
+        self.addCleanup(w.shutdown)
+        self.connect(b"demo device")
+        w.tools["scrcpy"] = str(Path(self.config.name) / "missing-scrcpy")
+        w.storage.folder = Path(self.config.name)
+        w.storage.record_btn.click()
+        deadline = time.monotonic() + 3
+        while w.sessions and time.monotonic() < deadline:
+            QTest.qWait(20)
+        self.assertIsNone(w.storage.recorder.session)
+        self.assertFalse(w.storage.recorder.phase)
+        self.assertFalse(w.storage.recorder.toolbar.isVisible())
+        self.assertTrue(w.storage.record_btn.isEnabled())
+        self.assertEqual(w.status.objectName(), "error")
+
     def test_recording_error_or_empty_file_is_never_reported_as_saved(self):
         w = self.window
         self.addCleanup(w.shutdown)
@@ -1360,8 +1406,6 @@ class DesktopTests(unittest.TestCase):
             show.assert_called_with(w.tools["adb"])
 
     def test_slow_command_reports_timeout_and_finishes_once(self):
-        import sys
-
         w = self.window
         done = Mock()
         proc = w.job(sys.executable, ["-c", "import time; time.sleep(15)"], done, timeout=100)
@@ -1404,6 +1448,63 @@ class DesktopTests(unittest.TestCase):
             s.reveal(target)
             self.assertIn("No longer available", w.status.text())
             self.assertEqual(job.call_count, 2)
+
+    def test_finder_selects_the_file_and_falls_back_to_its_parent(self):
+        w = self.window
+        path = Path(self.config.name) / "Screenshot, #1 'ü'.png"
+        path.touch()
+        with (
+            patch("orbit.storage.sys.platform", "darwin"),
+            patch.object(w, "job") as job,
+            patch("orbit.storage.QDesktopServices.openUrl", return_value=True) as fallback,
+        ):
+            w.storage.reveal(path)
+            self.assertEqual(job.call_args.args[:2], ("/usr/bin/open", ["-R", str(path)]))
+            job.call_args.args[2](True, b"", "")
+            self.assertIn(path.name, w.status.text())
+            fallback.assert_not_called()
+            w.storage.reveal(path)
+            job.call_args.args[2](False, b"", "Failed")
+            fallback.assert_called_once_with(QUrl.fromLocalFile(str(path.parent)))
+            self.assertFalse(w.storage.opening)
+
+    def test_explorer_selection_runs_once_and_only_opens_parent_on_failure(self):
+        w = self.window
+        path = Path(self.config.name) / "File, #1 'ü'.exe"
+        path.touch()
+        with (
+            patch("orbit.storage.sys.platform", "win32"),
+            patch("orbit.storage.select_in_explorer", side_effect=[True, OSError()]) as select,
+            patch("orbit.storage.QDesktopServices.openUrl", return_value=True) as fallback,
+        ):
+            w.storage.reveal(path)
+            w.storage.reveal(path)
+            self.assertTrue(w.storage.local_jobs.waitForDone(5000))
+            self.app.processEvents()
+            select.assert_called_once_with(path)
+            self.assertIn(path.name, w.status.text())
+            fallback.assert_not_called()
+            w.storage.reveal(path)
+            self.assertTrue(w.storage.local_jobs.waitForDone(5000))
+            self.app.processEvents()
+            self.assertFalse(w.storage.opening)
+            fallback.assert_called_once_with(QUrl.fromLocalFile(str(path.parent)))
+
+    @unittest.skipUnless(os.name == "nt", "requires Windows shell APIs")
+    def test_windows_shell_resolves_real_file_before_requesting_selection(self):
+        import ctypes
+
+        from orbit.storage import select_in_explorer
+
+        path = Path(self.config.name) / "Demo, #1 ü.txt"
+        path.touch()
+        with patch.object(
+            ctypes.windll.shell32, "SHOpenFolderAndSelectItems", return_value=0
+        ) as show:
+            self.assertTrue(select_in_explorer(path))
+            show.assert_called_once()
+            self.assertTrue(show.call_args.args[0].value)
+            self.assertEqual(show.call_args.args[1:], (0, None, 0))
 
     def test_activity_keeps_original_destination_across_navigation_and_new_status(self):
         w = self.window
