@@ -93,7 +93,7 @@ class Creator(QWidget):
 
         self.preview = QCheckBox("Video preview")
         self.preview.setChecked(True)
-        self.phone = QCheckBox("Phone sound")
+        self.phone = QCheckBox("Play audio on phone")
         self.phone.setToolTip("Android 13+ · Keep sound on the phone. Apps can block recording.")
         self.phone.toggled.connect(self.summary)
         self.studio = QCheckBox("PC studio")
@@ -115,7 +115,7 @@ class Creator(QWidget):
 
         self.extras = QWidget()
         self.extras.hide()
-        self.studio.toggled.connect(self.extras.setVisible)
+        self.studio.toggled.connect(self.studio_changed)
         layout.addWidget(self.extras)
         tools = QVBoxLayout(self.extras)
         tools.setContentsMargins(0, 0, 0, 0)
@@ -150,9 +150,9 @@ class Creator(QWidget):
             field.setEnabled(False)
             toggle.toggled.connect(field.setEnabled)
             row(tools, toggle, field)
-        self.mix = QCheckBox("Keep separate tracks and add a mix")
+        self.mix = QCheckBox("Add phone audio + PC mic as the default mix")
         self.mix.setEnabled(False)
-        self.mic.toggled.connect(self.mix.setEnabled)
+        self.mic.toggled.connect(self.mic_changed)
         tools.addWidget(self.mix)
         tools.addWidget(
             label(
@@ -178,17 +178,25 @@ class Creator(QWidget):
             if group.direction() != direction:
                 group.setDirection(direction)
 
+    def studio_changed(self, enabled):
+        self.extras.setVisible(enabled)
+        if not enabled:
+            self.mic.setChecked(False)
+            self.camera.setChecked(False)
+
+    def mic_changed(self, enabled):
+        self.mix.setEnabled(enabled)
+        if not enabled:
+            self.mix.setChecked(False)
+
     def summary(self):
         self.estimate.setText(f"≈ {self.rate.value() * 7.5:.0f} MB/min")
-        notes = []
+        notes = ["Android encodes the video. Phone audio can include other apps."]
         if self.phone.isChecked():
-            notes.append("Phone sound needs Android 13+. Apps can block audio capture.")
+            notes.append("Playback on the phone needs Android 13+.")
         if not self.preview.isChecked():
-            notes.append("Desktop video decoding and controls off. Play on your phone.")
-        self.hint.setText(
-            " ".join(notes)
-            or "Android encodes the video. Mirror sets the codec and audio."
-        )
+            notes.append("PC video preview and controls off.")
+        self.hint.setText(" ".join(notes))
 
     def make_plan(self):
         effects = self.studio.isChecked()
@@ -209,7 +217,7 @@ class Creator(QWidget):
             phone_sound=self.phone.isChecked(),
         )
         if (plan.mix or plan.phone_sound) and self.w.options()["mute"]:
-            raise ValueError("Turn off Mute mirror audio to capture gameplay sound.")
+            raise ValueError("Turn off Mute mirror audio to capture phone audio.")
         if plan.studio:
             ffmpeg = self.w.tools["ffmpeg"]
             if not ffmpeg or ffmpeg == bundled_tool("ffmpeg"):
@@ -235,12 +243,15 @@ class Creator(QWidget):
         if plan.camera:
             sources.append("webcam")
         if sources:
+            details = "A separate local inputs file will be kept."
+            if plan.mix:
+                details += " The edit will play phone audio and PC mic together by default."
+            elif plan.mic:
+                details += " The edited video includes the PC mic as a separate track."
             answer = QMessageBox.question(
                 self.w,
                 "Record PC inputs?",
-                "Record your "
-                + " and ".join(sources)
-                + " alongside this screen? A separate local inputs file will be kept.",
+                f"Record your {' and '.join(sources)} alongside this screen? {details}",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )

@@ -172,16 +172,11 @@ class Recording:
             args += ["-map", "1:a:0"]
         args += ["-c:a", "copy"]
         if self.mix:
-            args += [
-                "-c:a:0",
-                "aac",
-                "-b:a:0",
-                "192k",
-                "-disposition:a:0",
-                "default",
-                "-disposition:a:1",
-                "0",
-                "-disposition:a:2",
-                "0",
-            ]
+            args += ["-c:a:0", "aac", "-b:a:0", "192k"]
+        if self.mic:
+            # Both inputs can carry default flags. Prefer the explicit mix,
+            # otherwise phone audio, falling back to the mic if Android is silent.
+            args += ["-disposition:a:0", "default", "-disposition:a:1", "0"]
+            if self.mix:
+                args += ["-disposition:a:2", "0"]
         return [*args, str(destination or self.edited)]

@@ -75,6 +75,77 @@ class RecordingTests(unittest.TestCase):
                 plan(camera).input_args(platform)
 
     @unittest.skipUnless(os.getenv("ORBIT_TEST_MEDIA"), "Requires the full test FFmpeg")
+    def test_creator_audio_sources_and_playback_defaults(self):
+        import cmath
+        import struct
+
+        import imageio_ffmpeg
+
+        def ff(*args):
+            return subprocess.run(
+                [imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", *args],
+                capture_output=True,
+                check=True,
+                timeout=30,
+            )
+
+        # Fake routing only. The two phone sounds are already combined before
+        # Orbit gets them. A spare PC track catches accidental desktop mixing.
+        game, phone_chat, mic, pc_chat = 440, 720, 1100, 1580
+
+        def markers(file, index):
+            pcm = ff(
+                "-i", str(file), "-map", f"0:a:{index}", "-ss", "0.3", "-t", "0.25",
+                "-ac", "1", "-ar", "8000", "-f", "s16le", "-",
+            ).stdout
+            samples = struct.unpack("<2000h", pcm)
+            found = set()
+            for hz in (game, phone_chat, mic, pc_chat):
+                step = -2j * cmath.pi * hz / 8000
+                strength = abs(sum(x * cmath.exp(step * i) for i, x in enumerate(samples)))
+                if strength / len(samples) > 100:
+                    found.add(hz)
+            return found
+
+        with tempfile.TemporaryDirectory() as root:
+            for ext in ("mkv", "mp4"):
+                for phone, mix in ((True, False), (True, True), (False, False)):
+                    with self.subTest(ext=ext, phone=phone, mix=mix):
+                        path = Path(root) / f"{ext}-{phone}-{mix}.{ext}"
+                        plan = Recording(path, 40, 2400, 60, mic="test", mix=mix)
+                        audio = []
+                        if phone:
+                            audio = [
+                                "-f", "lavfi", "-i",
+                                f"aevalsrc=0.2*sin(2*PI*{game}*t)+0.2*sin(2*PI*{phone_chat}*t):d=1",
+                                "-c:a", "aac", "-disposition:a:0", "default",
+                            ]
+                        ff(
+                            "-f", "lavfi", "-i", "color=s=320x180:r=60:d=1",
+                            *audio, "-c:v", "libx264", str(path),
+                        )
+                        ff(
+                            "-f", "lavfi", "-i", f"sine=f={mic}:d=1",
+                            "-f", "lavfi", "-i", f"sine=f={pc_chat}:d=1",
+                            "-map", "0:a", "-map", "1:a", "-c:a", "aac",
+                            "-disposition:a:0", "default", str(plan.inputs),
+                        )
+                        self.assertEqual(markers(plan.inputs, 1), {pc_chat})
+                        ff(*plan.export_args(0.1))
+                        expected = [{mic}]
+                        if phone:
+                            expected.insert(0, {game, phone_chat})
+                        if mix:
+                            expected.insert(0, {game, phone_chat, mic})
+                        # The test FFmpeg distribution does not ship ffprobe.
+                        info = ff("-i", str(plan.edited), "-map", "0:a", "-f", "null", "-")
+                        header = info.stderr.partition(b"Stream mapping:")[0].splitlines()
+                        defaults = [b"(default)" in line for line in header if b"Audio:" in line]
+                        self.assertEqual(defaults, [i == 0 for i in range(len(expected))])
+                        for i, sounds in enumerate(expected):
+                            self.assertEqual(markers(plan.edited, i), sounds)
+
+    @unittest.skipUnless(os.getenv("ORBIT_TEST_MEDIA"), "Requires the full test FFmpeg")
     def test_mix_separate_tracks_original_video_and_webcam_overlay(self):
         import imageio_ffmpeg
 

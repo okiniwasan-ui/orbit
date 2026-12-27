@@ -681,6 +681,41 @@ class DesktopTests(unittest.TestCase):
         w.storage.mode.setCurrentIndex(0)
         self.assertFalse(w.replay.quality.isChecked())
 
+    def test_creator_mix_requires_fresh_opt_in(self):
+        from PyQt6.QtWidgets import QMessageBox
+
+        w = self.window
+        c = self.open_creator()
+        w.tools["ffmpeg"] = "/simulated/ffmpeg"
+        c.studio.click()
+        c.voice.setText("default")
+        c.mic.click()
+        c.mix.click()
+        self.assertTrue(c.make_plan().mix)
+        c.mic.click()
+        self.assertFalse(c.mix.isChecked())
+        c.mic.click()
+        self.assertFalse(c.make_plan().mix)
+        c.mix.click()
+        with patch(
+            "orbit.creator.QMessageBox.question", return_value=QMessageBox.StandardButton.Yes
+        ) as prompt:
+            w.storage.record_btn.click()
+        self.assertIn("default", prompt.call_args.args[2])
+        self.assertIsNone(c.plan)  # Simulated scrcpy startup failure.
+        self.assertFalse(c.mix.isChecked())
+        c.mic.click()
+        self.assertFalse(c.make_plan().mix)
+        c.mix.click()
+        c.camera.click()
+        c.studio.click()
+        c.studio.click()
+        self.assertFalse(c.mic.isChecked())
+        self.assertFalse(c.camera.isChecked())
+        self.assertFalse(c.mix.isChecked())
+        c.preview.click()
+        self.assertIn("other apps", c.hint.text())
+
     def test_creator_inputs_require_consent_and_a_working_screen(self):
         from PyQt6.QtWidgets import QMessageBox
 
