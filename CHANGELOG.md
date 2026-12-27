@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The Windows installer now offers **Create desktop shortcut**, checked by default on first install. Orbit stays in the Start menu either way.
+
 - Creator edits now mark one audio track for default playback. Phone audio and PC mic stay separate unless you opt into an additional mix for that recording. Turning off PC studio disarms the mic and webcam.
 
 - Capture warns when Mirror settings would exclude phone audio or turn off the phone screen. Choose **Review settings** to jump to the relevant switch.

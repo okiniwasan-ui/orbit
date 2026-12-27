@@ -55,12 +55,20 @@ def windows_installer():
     # Run only in the disposable Windows build runner.
     if os.environ.get("GITHUB_ACTIONS") == "true":
         dest = ROOT / "build" / "Test installation"
-        subprocess.run(
-            [str(exe), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", f"/DIR={dest}"],
-            check=True,
-            timeout=150,
-        )
+        desktop = Path.home() / "Desktop/Orbit.lnk"
+        start = Path(os.environ["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs/Orbit.lnk"
+        silent = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]
+        install = [str(exe), *silent, f"/DIR={dest}"]
+        subprocess.run(install, check=True, timeout=150)
+        if not desktop.is_file() or not start.is_file():
+            raise RuntimeError("Default installation must create desktop and Start menu shortcuts")
         subprocess.run([str(dest / "Orbit.exe"), "--smoke-test"], check=True, timeout=90)
+        subprocess.run([str(dest / "unins000.exe"), *silent], check=True, timeout=90)
+        if desktop.exists() or start.exists():
+            raise RuntimeError("Uninstall left an Orbit shortcut behind")
+        subprocess.run([*install, "/MERGETASKS=!desktopicon"], check=True, timeout=150)
+        if desktop.exists() or not start.is_file():
+            raise RuntimeError("Desktop opt-out must keep only the Start menu shortcut")
 
 
 def macos_image(bundle):

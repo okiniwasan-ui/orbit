@@ -22,11 +22,15 @@ Compression=lzma2/fast
 SolidCompression=yes
 WizardStyle=modern
 
+[Tasks]
+Name: "desktopicon"; Description: "Create desktop shortcut"
+
 [Files]
 Source: "..\dist\Orbit\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{userprograms}\Orbit"; Filename: "{app}\Orbit.exe"
+Name: "{userdesktop}\Orbit"; Filename: "{app}\Orbit.exe"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\Orbit.exe"; Flags: nowait skipifsilent
