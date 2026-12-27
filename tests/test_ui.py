@@ -50,6 +50,9 @@ class DesktopTests(unittest.TestCase):
             self.window = Orbit()
         self.window.timer.stop()
         self.addCleanup(self.window.close)
+        # A failed assertion can leave a simulated transfer or recording active.
+        # Avoid blocking the test runner on an invisible quit confirmation.
+        self.addCleanup(self.window.shutdown)
 
     def connect(self, data):
         def fake(tool, args, done, *a, **kw):
@@ -72,7 +75,21 @@ class DesktopTests(unittest.TestCase):
                 tab.click()
                 self.app.processEvents()
                 self.assertFalse(w.grab().isNull())
-                self.assertEqual(w.width(), original)
+                self.assertEqual(
+                    w.width(),
+                    original,
+                    [
+                        (ctrl.objectName(), ctrl.width(), ctrl.minimumSizeHint().width())
+                        for ctrl in (
+                            w.heading,
+                            w.picker,
+                            w.refresh_btn,
+                            w.running,
+                            w.stack,
+                            w.status,
+                        )
+                    ],
+                )
                 self.assertEqual(w.status.toolTip(), message)
 
     def test_all_mirror_choices_round_trip_and_launch(self):
@@ -1154,7 +1171,6 @@ class DesktopTests(unittest.TestCase):
 
     def test_toolbar_pause_stops_one_capture_and_can_save_while_disconnected(self):
         w = self.window
-        self.addCleanup(w.shutdown)
         self.connect(b"demo device model:Test")
         w.show()
         w.go("Capture")
@@ -1201,7 +1217,6 @@ class DesktopTests(unittest.TestCase):
 
     def test_pause_gracefully_closes_the_native_child_before_reporting_saved(self):
         w = self.window
-        self.addCleanup(w.shutdown)
         self.connect(b"demo device")
         w.tools["scrcpy"] = sys.executable
         w.storage.folder = Path(self.config.name) / "recording #1"
@@ -1230,7 +1245,6 @@ class DesktopTests(unittest.TestCase):
 
     def test_recording_missing_executable_clears_the_session_and_toolbar(self):
         w = self.window
-        self.addCleanup(w.shutdown)
         self.connect(b"demo device")
         w.tools["scrcpy"] = str(Path(self.config.name) / "missing-scrcpy")
         w.storage.folder = Path(self.config.name)
@@ -1246,7 +1260,6 @@ class DesktopTests(unittest.TestCase):
 
     def test_recording_error_or_empty_file_is_never_reported_as_saved(self):
         w = self.window
-        self.addCleanup(w.shutdown)
         self.connect(b"demo device")
         w.storage.folder = Path(self.config.name)
         for ok in (False, True):
@@ -1264,7 +1277,6 @@ class DesktopTests(unittest.TestCase):
 
     def test_join_failure_preserves_both_clips_and_removes_partial(self):
         w = self.window
-        self.addCleanup(w.shutdown)
         self.connect(b"demo device")
         w.tools["ffmpeg"] = "simulated"
         w.storage.folder = Path(self.config.name)
@@ -1295,7 +1307,6 @@ class DesktopTests(unittest.TestCase):
 
     def test_join_cancel_or_missing_ffmpeg_keeps_parts(self):
         w = self.window
-        self.addCleanup(w.shutdown)
         self.connect(b"demo device")
         w.storage.folder = Path(self.config.name)
         r = w.storage.recorder
@@ -1328,7 +1339,6 @@ class DesktopTests(unittest.TestCase):
     def test_pausing_stops_local_inputs_before_scrcpy_exits(self):
         w = self.window
         c = self.open_creator()
-        self.addCleanup(w.shutdown)
         r = w.storage.recorder
         w.tools["ffmpeg"] = "simulated"
         c.studio.click()
@@ -1565,7 +1575,6 @@ class DesktopTests(unittest.TestCase):
         import imageio_ffmpeg
 
         w = self.window
-        self.addCleanup(w.shutdown)
         self.connect(b"demo device")
         s = w.storage
         r = s.recorder

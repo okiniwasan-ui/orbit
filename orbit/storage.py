@@ -280,10 +280,12 @@ class Storage(QObject):
         if not file or token != self.generation:
             self.w.say("Upload cancelled.")
             return
-        if not Path(file).is_file():
+        # Qt file URLs and dialogs can return forward slashes on Windows.
+        local = Path(file)
+        if not local.is_file():
             self.w.say("Choose a single local file to upload.", True)
             return
-        name = Path(file).name
+        name = local.name
         for i in range(self.items.count()):
             if self.items.item(i).data(DATA)[1] == name:
                 self.w.say("An entry with that name exists. Rename the local file first.", True)
@@ -308,7 +310,7 @@ class Storage(QObject):
                 self.reload(d, announce=False)
             self.w.say(f"Uploaded {name}" if ok else message, not ok)
 
-        self.send(d, ["push", file, destination], done)
+        self.send(d, ["push", str(local), destination], done)
         return True
 
     def download(self, d):
