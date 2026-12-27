@@ -1,5 +1,9 @@
 # Release history
 
+## Unreleased
+
+- **Widgets** prepares previews in the background and keeps only the thumbnail and screen dimensions after processing. Orbit now rounds the crop inward on all four edges, including when the preview has an odd width or height.
+
 ## 1.2.0 · Desktop recording controls
 
 - **Pause, Resume and Stop & Save** are available in a floating timer and on the Capture page. Reopen the timer from Capture or Sessions. Resumed recordings are joined without re-encoding. Original segments are kept.

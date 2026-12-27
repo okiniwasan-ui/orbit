@@ -87,15 +87,20 @@ class DropList(QListWidget):
             event.ignore()
 
 
-def save_screenshot(data, path):
-    """Validate the phone's PNG and publish only a complete local image."""
+def decode_screenshot(data):
+    """Read a phone screenshot as PNG only, without trying other image plugins."""
     # Use Qt-owned buffers for both codecs. Python-owned QIODevices can
     # re-enter Python under Qt's image plugin lock and deadlock with a
     # simultaneous QPixmap load on the dashboard.
     source = QDataStream(data)
     reader = QImageReader(source.device(), b"png")
     reader.setAutoDetectImageFormat(False)
-    image = reader.read()
+    return reader.read()
+
+
+def save_screenshot(data, path):
+    """Validate the phone's PNG and publish only a complete local image."""
+    image = decode_screenshot(data)
     if image.isNull():
         return False
     png = QByteArray()

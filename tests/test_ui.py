@@ -18,6 +18,7 @@ from PyQt6.QtCore import (
     QPointF,
     QProcess,
     QSettings,
+    QSize,
     Qt,
     QTimer,
     QUrl,
@@ -202,6 +203,25 @@ class DesktopTests(unittest.TestCase):
         self.addCleanup(other.close)
         self.assertEqual(other.apps.favorites, {"demo": ["org.demo"]})
 
+    def request_preview(self, data, orientation=0):
+        w = self.window
+        with patch.object(w, "job") as job:
+            w.widgets.capture(w.device)
+            job.call_args.args[2](True, f"mCurrentOrientation={orientation}".encode(), "")
+            job.call_args.args[2](True, data, "")
+
+    def preview_png(self, width, height):
+        image = QImage(width, height, QImage.Format.Format_RGB32)
+        image.fill(Qt.GlobalColor.blue)
+        buffer = QBuffer()
+        buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+        self.assertTrue(image.save(buffer, "PNG"))
+        return bytes(buffer.data())
+
+    def finish_preview(self):
+        self.assertTrue(self.window.storage.local_jobs.waitForDone(5000))
+        self.app.processEvents()
+
     def test_widget_preview_drag_pin_and_clear(self):
         w = self.window
         self.connect(b"demo device")
@@ -210,15 +230,8 @@ class DesktopTests(unittest.TestCase):
         self.app.processEvents()
         widget = w.widgets
         preview = widget.preview
-        image = QImage(1280, 720, QImage.Format.Format_RGB32)
-        image.fill(Qt.GlobalColor.blue)
-        buffer = QBuffer()
-        buffer.open(QIODevice.OpenModeFlag.WriteOnly)
-        self.assertTrue(image.save(buffer, "PNG"))
-        with patch.object(w, "job") as job:
-            widget.capture(w.device)
-            job.call_args.args[2](True, b"mCurrentOrientation=1", "")
-            job.call_args.args[2](True, bytes(buffer.data()), "")
+        self.request_preview(self.preview_png(1280, 720), orientation=1)
+        self.finish_preview()
         start = preview.area.topLeft() + QPoint(10, 20)
         for width in (3, 99):
             end = start + QPoint(width, 49)
@@ -237,8 +250,71 @@ class DesktopTests(unittest.TestCase):
         ):
             self.assertIn(flag, args)
         w.stop_all()
-        self.assertIsNone(preview.source)
+        self.assertIsNone(preview.source_size)
         self.assertFalse(widget.pin_btn.isEnabled())
+
+    def test_widget_crop_stays_inside_fractional_edges_of_centered_thumbnail(self):
+        w = self.window
+        self.connect(b"demo device")
+        w.go("Widgets")
+        w.show()
+        self.app.processEvents()
+        self.request_preview(self.preview_png(1084, 2400))
+        self.finish_preview()
+        p = w.widgets.preview
+        self.assertEqual(p.source_size, QSize(1084, 2400))
+        self.assertEqual(p.pixmap().size(), QSize(185, 410))
+        self.assertEqual(p.area.left(), 68)
+        # The drag spans [14, 46) on the thumbnail, or [82.03, 269.54)
+        # on the phone. Even encoder boundaries must stay inside both edges.
+        start = QPoint(68 + 14, 41)
+        QTest.mousePress(p, Qt.MouseButton.LeftButton, pos=start)
+        QTest.mouseRelease(p, Qt.MouseButton.LeftButton, pos=start + QPoint(31, 40))
+        self.assertEqual(w.widgets.spec, "184:240:84:240")
+
+    def test_slow_widget_preview_allows_navigation_and_cannot_undo_stop_all(self):
+        w = self.window
+        self.connect(b"demo device")
+        w.go("Widgets")
+        started, resume = Event(), Event()
+        threads = []
+
+        def slow_decode(data):
+            threads.append(get_ident())
+            started.set()
+            resume.wait(5)
+            return QImage.fromData(data, "PNG")
+
+        with patch("orbit.widgets.decode_screenshot", side_effect=slow_decode):
+            try:
+                self.request_preview(self.preview_png(800, 480))
+                self.assertTrue(started.wait(3))
+                self.assertNotEqual(threads, [get_ident()])
+                self.assertFalse(w.widgets.preview_btn.isEnabled())
+                w.go("Mirror")
+                self.app.processEvents()
+                self.assertEqual(w.heading.text(), "Mirror")
+                w.stop_all()
+                message = w.status.text()
+            finally:
+                resume.set()
+                self.finish_preview()
+        self.assertIsNone(w.widgets.preview.source_size)
+        self.assertTrue(w.widgets.preview.pixmap().isNull())
+        self.assertFalse(w.widgets.pin_btn.isEnabled())
+        self.assertEqual(w.status.text(), message)
+
+    def test_invalid_widget_preview_can_be_retried(self):
+        w = self.window
+        self.connect(b"demo device")
+        self.request_preview(b"bad screenshot")
+        self.finish_preview()
+        self.assertIn("unavailable", w.widgets.details.text())
+        self.assertTrue(w.widgets.preview_btn.isEnabled())
+        self.request_preview(self.preview_png(720, 1280))
+        self.finish_preview()
+        self.assertEqual(w.widgets.preview.source_size, QSize(720, 1280))
+        self.assertFalse(w.widgets.pin_btn.isEnabled())
 
     def test_sessions_stop_only_the_selected_process(self):
         w = self.window

@@ -2,12 +2,20 @@
 
 import re
 
-from PyQt6.QtCore import QRect, Qt
-from PyQt6.QtGui import QPixmap
-from PyQt6.QtWidgets import QHBoxLayout, QLabel, QRubberBand, QVBoxLayout
+from PyQt6.QtCore import QObject, QRect, QSize, Qt, pyqtSignal
+from PyQt6.QtGui import QImage, QPixmap
+from PyQt6.QtWidgets import QHBoxLayout, QLabel, QRubberBand, QStyle, QVBoxLayout
 
 from .core import mirror_args
+from .storage import decode_screenshot
 from .style import divider, label
+
+
+def source_span(start, length, source, view):
+    # Map both edges independently. Keep only whole pixels inside the drag.
+    first = (start * source + view - 1) // view
+    end = (start + length) * source // view
+    return first, end - first
 
 
 def crop_spec(x, y, width, height, rotated):
@@ -35,29 +43,22 @@ class Selection(QLabel):
         self.band = QRubberBand(QRubberBand.Shape.Rectangle, self)
         self.origin = None
 
-    def load(self, pix):
+    def load(self, view, source_size=None):
         self.origin = None
         self.band.hide()
-        self.source = pix
-        if pix is None:
+        self.source_size = source_size
+        if view is None:
             self.clear()
             self.setText("Preview appears here")
             return
-        view = pix.scaled(
-            self.size(),
-            Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation,
-        )
-        self.setPixmap(view)
-        self.area = QRect(
-            (self.width() - view.width()) // 2,
-            (self.height() - view.height()) // 2,
-            view.width(),
-            view.height(),
+        self.setPixmap(QPixmap.fromImage(view))
+        # Match QLabel's centering even when the thumbnail has an odd dimension.
+        self.area = QStyle.alignedRect(
+            self.layoutDirection(), self.alignment(), view.size(), self.contentsRect()
         )
 
     def mousePressEvent(self, event):
-        if self.source and self.area.contains(event.pos()):
+        if self.source_size and self.area.contains(event.pos()):
             self.origin = event.pos()
             self.band.hide()
             self.changed(None)
@@ -75,20 +76,21 @@ class Selection(QLabel):
         self.mouseMoveEvent(event)
         self.origin = None
         rect = self.band.geometry().translated(-self.area.topLeft())
-        sx = self.source.width() / self.area.width()
-        sy = self.source.height() / self.area.height()
-        self.changed(
-            (
-                round(rect.x() * sx),
-                round(rect.y() * sy),
-                int(rect.width() * sx),
-                int(rect.height() * sy),
-            )
+        x, width = source_span(
+            rect.x(), rect.width(), self.source_size.width(), self.area.width()
         )
+        y, height = source_span(
+            rect.y(), rect.height(), self.source_size.height(), self.area.height()
+        )
+        self.changed((x, y, width, height))
 
 
-class Widgets:
+class Widgets(QObject):
+    preview_ready = pyqtSignal(int, QSize, QImage)
+
     def __init__(self, w):
+        super().__init__(w)
+        self.preview_ready.connect(self.finish_preview)
         self.w = w
         self.generation = 0
         w.add_page("Widgets", self.build)
@@ -158,7 +160,38 @@ class Widgets:
         self.preview_btn.setText("Capturing…" if self.loading else "Get preview")
         self.pin_btn.setEnabled(bool(self.spec and self.w.device and self.w.device.ready))
 
+    def prepare_preview(self, token, data, bounds):
+        # Only the thumbnail and original dimensions go back to the dashboard.
+        try:
+            image = decode_screenshot(data)
+            size = image.size()
+            view = QImage()
+            if not image.isNull():
+                view = image.scaled(
+                    bounds,
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+        except (ValueError, RuntimeError, OSError):
+            size, view = QSize(), QImage()
+        self.preview_ready.emit(token, size, view)
+
+    def finish_preview(self, token, size, view, error=""):
+        if token != self.generation or self.w.closing:
+            return
+        self.loading = False
+        self.update_pin()
+        if view.isNull():
+            self.details.setText("Preview unavailable. Try again.")
+            self.w.say(error or "Could not load preview.", True)
+            return
+        self.preview.load(view, size)
+        self.details.setText("Drag to select an area.")
+        self.w.say(f"Preview ready · {size.width()} × {size.height()} pixels.")
+
     def capture(self, d):
+        if self.loading:
+            return
         self.reset()
         token = self.generation
         self.loading = True
@@ -168,16 +201,11 @@ class Widgets:
         def got_image(ok, out, err):
             if token != self.generation:
                 return
-            self.loading = False
-            self.update_pin()
-            image = QPixmap()
-            if not ok or not image.loadFromData(out, "PNG"):
-                self.details.setText("Preview unavailable. Try again.")
-                self.w.say(err or "Could not load preview.", True)
+            if not ok:
+                self.finish_preview(token, QSize(), QImage(), err)
                 return
-            self.preview.load(image)
-            self.details.setText("Drag to select an area.")
-            self.w.say(f"Preview ready · {image.width()} × {image.height()} pixels.")
+            bounds = self.preview.size()
+            self.w.storage.local_jobs.start(lambda: self.prepare_preview(token, out, bounds))
 
         def info(ok, out, err):
             if token != self.generation:
