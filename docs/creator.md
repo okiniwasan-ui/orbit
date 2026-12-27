@@ -1,6 +1,6 @@
 # Record gameplay with Creator
 
-**Main branch preview.** The v1.1.0 installers do not include these controls. Follow the [source setup](guide.md#python-installation) with scrcpy 5.2. Use a trusted computer and an authorized test phone. Try a short clip before a long session.
+The [desktop downloads](../README.md#download-orbit) include everything needed for standard and Creator screen recording. Optional PC studio features require a full FFmpeg installation. Use a trusted computer and an authorized phone. Try a short clip before a long session.
 
 1. Connect over USB. In **Mirror**, choose your codec. Leave **Mute mirror audio** off to request phone audio. If Capture warns that audio is off or the phone screen will turn off, choose **Review settings** to check the switch before recording. Start with H.264 for compatibility.
 2. In **Capture**, check the save folder. Switch **Standard** to **Creator**. Start with **Native**, **60 fps**, **40 Mbps** and **MKV**. The estimate shows video size at the requested rate. At 40 Mbps allow about 3 GB per ten minutes, plus audio, inputs and edits.
@@ -30,7 +30,7 @@ Discord on the PC is outside the phone stream. A PC microphone can pick up speak
 
 ## Optional PC studio
 
-Use **Locate FFmpeg** to select a trusted [full FFmpeg executable](https://ffmpeg.org/download.html) with the input drivers and encoders you need. This changes the FFmpeg path for Replay too. **Setup → Use defaults** resets all tool overrides. The small bundled replay build cannot capture inputs or encode edits.
+Use **Locate FFmpeg** to select a trusted [full FFmpeg executable](https://ffmpeg.org/download.html) with the input drivers and encoders you need. This changes the FFmpeg path for Replay and joining recordings too. **Setup → Use defaults** resets all tool overrides. The bundled version supports replay and joining clips. It cannot capture PC inputs or encode edits.
 
 - For commentary, enable **PC mic**. **Original video** copies the gameplay video without a second encode. The edit defaults to phone audio with the PC mic on a separate track. If the phone supplies no audio track, the mic is the only audio. To hear both by default, select **Mix phone audio and PC mic** for this recording. That adds a combined track before the two originals and requires a phone audio track. Turning off PC mic or PC studio clears the mix choice.
 - For a lower-right overlay, enable **Webcam** and select a PC encoder. Camera capture uses libx264 at 640 px wide. The overlay fits a 320 × 180 box. **CPU · H.264** uses libx264. NVIDIA NVENC, AMD AMF, Intel Quick Sync and Apple VideoToolbox require compatible hardware, drivers and FFmpeg support. Hardware selection applies to the edited H.264 export after recording. Overlay and re-encoding can change quality.

@@ -1,10 +1,14 @@
 # Release history
 
-## Unreleased
+## 1.2.0 · Desktop recording controls
 
-- Standard and Creator recordings have a floating desktop timer, Pause, Resume, Stop & Save and Open folder. Capture and Sessions can bring the controls back. Pausing closes each segment and stops PC inputs. The bundled FFmpeg can join MKV and MP4 segments without re-encoding. Original segments are kept.
-- Click the capture path to open the directory. Show in folder selects saved captures, downloads and shortcuts where supported. Linux uses the file manager service to avoid sending directories to a search application.
-- Activity lists the last 60 status messages and saved locations for this session. Refresh, wireless, app and file reloads, transfers, widget previews and export controls provide pending, completion or failure feedback.
+- **Pause, Resume and Stop & Save** are available in a floating timer and on the Capture page. Reopen the timer from Capture or Sessions. Resumed recordings are joined without re-encoding. Original segments are kept.
+- **Creator** adds MP4, custom resolution, frame rate and bitrate, plus optional microphone and webcam capture. PC studio requires a full external FFmpeg installation. Pause stops the selected inputs; Resume restarts them.
+- **Show in folder** locates saved recordings, screenshots, downloads and shortcuts in Explorer, Finder or the Linux file manager. Clicking the capture path opens the folder.
+- **Activity** keeps the last 60 status messages and file locations until you quit. The dashboard shows progress, errors and cancellations across all eight pages.
+- **Apple silicon** now has a native Mac download alongside the Intel edition. The Windows installer offers an optional desktop shortcut.
+
+### Desktop and device fixes
 
 - Connecting to a phone already listed over Wi-Fi selects it immediately. Background retries preserve the current selection.
 - **Setup → Use software video decoding** helps with blank or frozen windows on PCs with graphics driver problems. It applies to new windows. Long error messages no longer widen the dashboard.
@@ -12,29 +16,32 @@
 - Apps ignores damaged favorites entries. Shortcuts from a Python installation use the selected scrcpy path and decoding preference at creation time.
 - Stop All clears idle microphone, webcam and mix selections. Creator size buttons step between Native and valid dimensions.
 - Replay keeps FFmpeg errors visible and publishes clips only after export succeeds.
-
 - The Windows installer now offers **Create desktop shortcut**, checked by default on first install. Orbit stays in the Start menu either way.
+- The Windows app retries early stop requests until the recording window is ready. Windows uses native shell selection for paths containing spaces, commas and Unicode.
+- On narrow windows, the header makes room for the current device and active session count even with wide system fonts. Files normalizes dropped paths on Windows before sending them to ADB.
+- Mac disk images include the Orbit icon, app version and microphone and camera permission descriptions. The build checks each bundled executable’s architecture and starts Orbit from the mounted disk image.
+- Linux uses the file manager service to avoid sending folders to a search application. Orbit leaves file associations unchanged.
+
+### Capture and replay
 
 - Creator edits now mark one audio track for default playback. Phone audio and PC mic stay separate unless you opt into an additional mix for that recording. Turning off PC studio disarms the mic and webcam.
-
 - Capture warns when Mirror settings would exclude phone audio or turn off the phone screen. Choose **Review settings** to jump to the relevant switch.
-
 - [Creator recording](docs/creator.md) adds native or custom size, a 1–120 Mbps video target, frame limits up to 120 fps or unlimited, MKV or MP4, and a preview switch to skip desktop video decoding. Standard recording remains the default.
 - Optional PC studio saves commentary and webcam footage separately and can export an audio mix or webcam overlay after the session. This requires a full external FFmpeg build. The original screen file stays intact.
 - Replay can use Creator quality with a temporary space check. On Windows, a slow replay writer now puts backpressure on the video pipe to limit queued memory.
-
 - Capture saves screenshots in the background so you can keep using the dashboard. The Screenshot button shows progress and becomes available again when the save finishes.
-- Marking an app as a favorite moves just that row and keeps it visible, even during a search.
 
+### Dashboard
+
+- Marking an app as a favorite moves just that row and keeps it visible, even during a search.
 - Mirror offers USB setup and Wi-Fi pairing until a phone is ready. With one phone connected, start mirroring directly. With more than one, use the device picker.
 - Stream settings show pixels, frames per second and Mbps. Apps and Files now explain empty lists and enable actions as you select items.
 - Replay shows how much video is available for the selected clip length. Find the keyboard shortcuts in Setup.
-
 - Apps filters the current list as you type. Reloading keeps your search, and switching tabs during a scan reuses the same request.
 - The Mirror page highlights the preset that matches your size, frame limit and bit rate. Custom combinations leave all three presets unselected.
 - Navigation, switches and mouse-wheel scrolling in Apps and Files now ease into place. Choose **Setup → Reduce motion** to turn these animations off.
 
-![Orbit's updated Mirror dashboard with a simulated device and Balanced selected](docs/mirror-preview.png)
+![Orbit's updated Mirror dashboard with a simulated device and Balanced selected](docs/mirror.png)
 
 ## 1.1.0
 

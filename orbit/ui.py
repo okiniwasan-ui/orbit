@@ -155,7 +155,7 @@ class Orbit(QMainWindow):
         self.picker = Choice()
         self.picker.setAccessibleName("Android device")
         self.picker.setObjectName("picker")
-        self.picker.setMinimumWidth(165)
+        self.picker.setMinimumWidth(125)
         self.picker.setMaximumWidth(245)
         self.picker.setSizeAdjustPolicy(
             QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
@@ -175,7 +175,7 @@ class Orbit(QMainWindow):
         self.running.setIcon(glyph("Sessions", nav=True))
         self.running.setIconSize(QSize(24, 17))
         self.running.setObjectName("sessions")
-        row(body, self.heading, None, self.picker, refresh, self.running)
+        self.header = row(body, self.heading, None, self.picker, refresh, self.running)
         self.stack = QStackedWidget()
         self.stack.setMinimumWidth(540)
         self.setMinimumHeight(580)
@@ -557,6 +557,11 @@ class Orbit(QMainWindow):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        narrow = self.width() < 900
+        if narrow != getattr(self, "narrow", False):
+            self.narrow = narrow
+            self.heading.setStyleSheet("font-size: 22px;" if narrow else "")
+            self.update_sessions_button()
         compact = self.height() < 700
         self.banner.setMinimumHeight(150 if compact else 182)
         self.stream_panel.setSpacing(11 if compact else 15)
@@ -950,6 +955,21 @@ class Orbit(QMainWindow):
         # Mirror already identifies the current device. Show the switcher there
         # only when there is a real choice.
         self.picker.setVisible(len(self.devices) > 1 or self.heading.text() != "Mirror")
+        self.update_sessions_button()
+
+    def update_sessions_button(self):
+        count = len(self.sessions)
+        text = f"Sessions  ·  {count}" if count else "Sessions"
+        self.running.setText(text)
+        self.running.setAccessibleName(text)
+        shortcut = QKeySequence("Ctrl+J").toString(QKeySequence.SequenceFormat.NativeText)
+        self.running.setToolTip(f"{text}  ·  {shortcut}")
+        # Wide system fonts can push the device picker off a small screen.
+        # Keep the sessions icon and count when the full label would not fit.
+        if self.width() < 900:
+            self.header.invalidate()
+            if self.header.minimumSize().width() > self.stack.minimumWidth():
+                self.running.setText(str(count) if count else "")
 
     def select(self):
         i = self.picker.currentIndex()
@@ -1021,7 +1041,7 @@ class Orbit(QMainWindow):
         proc = self.new_process()
         name = f"{device.model}  ·  {title}"
         self.sessions[proc] = name
-        self.running.setText(f"Sessions  ·  {len(self.sessions)}")
+        self.update_sessions_button()
         proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
         log = bytearray()
 
@@ -1034,9 +1054,7 @@ class Orbit(QMainWindow):
                 return
             read()
             self.sessions.pop(proc)
-            self.running.setText(
-                f"Sessions  ·  {len(self.sessions)}" if self.sessions else "Sessions"
-            )
+            self.update_sessions_button()
             if on_result:
                 on_result(
                     not code

@@ -130,6 +130,32 @@ class DesktopTests(unittest.TestCase):
             self.assertIn(flag, args)
         self.assertNotIn("--no-clipboard-autosync", args)
 
+    def test_compact_header_fits_wide_titles_with_active_sessions(self):
+        w = self.window
+        self.connect(b"demo device model:Phone")
+        w.resize(800, 580)
+        w.show()
+        w.go("Wireless")
+        # Reserve space for the wide heading observed on the Windows runner.
+        w.heading.setMinimumWidth(218)
+        w.tools["scrcpy"] = "fake"
+        with patch.object(w, "new_process", return_value=Mock()):
+            w.start.click()
+        QTest.qWait(30)
+        self.assertEqual(w.width(), 800)
+        self.assertIn("Sessions", w.running.accessibleName())
+        self.assertIn("1", w.running.text())
+        self.assertGreaterEqual(w.running.width(), w.running.minimumSizeHint().width())
+        self.assertGreaterEqual(w.picker.width(), 125)
+        self.assertLess(w.picker.geometry().right(), w.refresh_btn.geometry().left())
+        self.assertLess(w.refresh_btn.geometry().right(), w.running.geometry().left())
+        compact = w.heading.font().pixelSize()
+        w.resize(1040, 716)
+        self.app.processEvents()
+        self.assertGreater(w.heading.font().pixelSize(), compact)
+        self.assertIn("Sessions", w.running.text())
+        w.sessions.clear()
+
     def test_software_decoding_only_for_new_windows(self):
         w = self.window
         self.connect(b"demo device")

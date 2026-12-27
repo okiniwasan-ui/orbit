@@ -2,31 +2,32 @@
 
 [Download Orbit](https://github.com/okiniwasan-ui/orbit/releases/latest) · [Troubleshooting](docs/guide.md) · [Release history](CHANGELOG.md) · [Build status](https://github.com/okiniwasan-ui/orbit/actions/workflows/desktop.yml)
 
-Mirror your Android phone, open apps in desktop windows, pin live controls and save the last minute of a demo. Orbit runs locally without accounts or telemetry.
+Mirror your Android phone, open apps in desktop windows, record a demo or save the last minute of gameplay. Orbit runs locally without accounts or telemetry.
 
-[Connect an Android phone](#connect-your-phone) · [Pin a stopwatch](#pin-a-stopwatch) · [Open an app in its own window](#android-apps-on-the-desktop) · [Save a recent clip](#instant-replay)
+[Connect an Android phone](#connect-your-phone) · [Record your screen](#files-and-capture) · [Pin a stopwatch](#pin-a-stopwatch) · [Open an app in its own window](#android-apps-on-the-desktop) · [Save a recent clip](#instant-replay)
 
 ## Download Orbit
 
-**On a Mac?** Check **Apple menu → About This Mac**. If you see an Apple chip (M-series), use the [Python installation guide](docs/guide.md#python-installation). The DMG below is for Intel Macs.
-
-**On Windows, Linux or an Intel Mac, pick one file.** Each desktop download includes [scrcpy](https://github.com/Genymobile/scrcpy), ADB, FFmpeg, Python and Qt. No terminal setup or separate tool downloads.
+**Pick one file.** Each desktop download includes [scrcpy](https://github.com/Genymobile/scrcpy), ADB, FFmpeg for replay and joining clips, Python and Qt. Optional PC microphone, webcam and edited exports need a [full FFmpeg installation](docs/creator.md#optional-pc-studio).
 
 <!-- downloads -->
 | Your computer | Direct download | How to open |
 | --- | --- | --- |
-| **Windows 10/11** · x64 | [Download .exe](https://github.com/okiniwasan-ui/orbit/releases/latest/download/Orbit-1.1.0-Windows-x64.exe) | Open the installer and click **Install**. Orbit opens automatically. |
-| **Ubuntu, Debian, Mint, Pop!_OS, Zorin, elementary, Kali** | [Download .deb](https://github.com/okiniwasan-ui/orbit/releases/latest/download/orbit-android_1.1.0_amd64.deb) | Open in your software installer and select **Install**. |
-| **Fedora, openSUSE Tumbleweed, Nobara, RHEL 10 and compatible distributions** | [Download .rpm](https://github.com/okiniwasan-ui/orbit/releases/latest/download/orbit-android-1.1.0-1.x86_64.rpm) | Open in your software installer and select **Install**. |
-| **Arch, EndeavourOS, Manjaro, Garuda, CachyOS** | [Download .pkg.tar.zst](https://github.com/okiniwasan-ui/orbit/releases/latest/download/orbit-android-1.1.0-1-x86_64.pkg.tar.zst) | Open with a local package installer such as Pamac. |
-| **SteamOS, immutable desktops, other Linux** | [Download .AppImage](https://github.com/okiniwasan-ui/orbit/releases/latest/download/Orbit-1.1.0-x86_64.AppImage) | In Properties → Permissions, allow execution, then double-click. |
-| **Portable Linux** · no FUSE needed | [Download .tar.gz](https://github.com/okiniwasan-ui/orbit/releases/latest/download/Orbit-1.1.0-linux-x86_64.tar.gz) | Extract the folder and open **Orbit** inside it. |
-| **macOS** · Intel | [Download .dmg](https://github.com/okiniwasan-ui/orbit/releases/latest/download/Orbit-1.1.0-macOS-x86_64.dmg) | Open the disk image and drag Orbit into Applications. |
+| **Windows 10/11** · x64 | [Download .exe](https://github.com/okiniwasan-ui/orbit/releases/download/v1.2.0/Orbit-1.2.0-Windows-x64.exe) | Open the installer, choose whether to create a desktop shortcut and click **Install**. |
+| **macOS 13+** · Apple silicon (M-series) | [Download .dmg](https://github.com/okiniwasan-ui/orbit/releases/download/v1.2.0/Orbit-1.2.0-macOS-arm64.dmg) | Open the disk image and drag Orbit into Applications. |
+| **macOS 13+** · Intel | [Download .dmg](https://github.com/okiniwasan-ui/orbit/releases/download/v1.2.0/Orbit-1.2.0-macOS-x86_64.dmg) | Open the disk image and drag Orbit into Applications. |
+| **Ubuntu, Debian, Mint, Pop!_OS, Zorin, elementary, Kali** | [Download .deb](https://github.com/okiniwasan-ui/orbit/releases/download/v1.2.0/orbit-android_1.2.0_amd64.deb) | Open in your software installer and select **Install**. |
+| **Fedora, openSUSE Tumbleweed, Nobara, RHEL 10 and compatible distributions** | [Download .rpm](https://github.com/okiniwasan-ui/orbit/releases/download/v1.2.0/orbit-android-1.2.0-1.x86_64.rpm) | Open in your software installer and select **Install**. |
+| **Arch, EndeavourOS, Manjaro, Garuda, CachyOS** | [Download .pkg.tar.zst](https://github.com/okiniwasan-ui/orbit/releases/download/v1.2.0/orbit-android-1.2.0-1-x86_64.pkg.tar.zst) | Open with a local package installer such as Pamac. |
+| **SteamOS, immutable desktops, other Linux** | [Download .AppImage](https://github.com/okiniwasan-ui/orbit/releases/download/v1.2.0/Orbit-1.2.0-x86_64.AppImage) | In Properties → Permissions, allow execution, then double-click. |
+| **Portable Linux** · no FUSE needed | [Download .tar.gz](https://github.com/okiniwasan-ui/orbit/releases/download/v1.2.0/Orbit-1.2.0-linux-x86_64.tar.gz) | Extract the folder and open **Orbit** inside it. |
 
-Linux downloads target **x86-64 desktops with glibc 2.35+** (Ubuntu 22.04+, Debian 12+). If you don't have a graphical package installer, choose the AppImage. The Linux packages add Orbit to your application menu.
+On a Mac, check **Apple menu → About This Mac**. Choose Apple silicon if you see an Apple chip, or Intel if you see an Intel processor.
+
+Linux downloads target **x86-64 desktops with glibc 2.35+** (Ubuntu 22.04+, Debian 12+). If you don't have a graphical package installer, choose the AppImage. DEB, RPM and Arch packages add Orbit to your application menu.
 <!-- downloads -->
 
-Windows and macOS packages lack publisher signing and notarization. Your OS may show a warning or block launch. For a manual installation, see the [Python guide](docs/guide.md#python-installation). [Verify downloads](https://github.com/okiniwasan-ui/orbit/releases/latest/download/SHA256SUMS).
+Windows and macOS packages lack publisher signing and notarization. Your OS may show a warning or block launch. For a manual installation, see the [Python guide](docs/guide.md#python-installation). [Verify downloads](https://github.com/okiniwasan-ui/orbit/releases/download/v1.2.0/SHA256SUMS).
 
 ## Connect your phone
 
@@ -34,9 +35,7 @@ Windows and macOS packages lack publisher signing and notarization. Your OS may 
 2. Connect a USB data cable, unlock your phone and approve only your own computer. Some devices need an OEM driver or USB permission.
 3. Open Orbit, select your device and click **Start mirroring**.
 
-*The screenshots in this guide are from Orbit 1.0.0. The [unreleased dashboard preview](CHANGELOG.md#unreleased) shows the design in development.*
-
-![Orbit connected to an Android 14 emulator, showing mirror controls and stream presets](docs/mirror.png)
+![Orbit 1.2.0 showing a simulated device with the Balanced stream preset selected](docs/mirror.png)
 
 If your phone is missing, offline or unauthorized, [check the connection guide](docs/guide.md#connection-problems).
 
@@ -66,9 +65,13 @@ Open **Apps**, search by name and double-click a row. Orbit requests a resizable
 
 ## Files and capture
 
-Use **Files** to browse shared storage, drop one file into the current folder, or download a selected file. Android may restrict some directories. Uploads copy APKs as files. Check the phone and destination before confirming. **Capture** saves PNG screenshots and MKV recordings to the chosen local folder. Close the scrcpy window normally to finalize a recording.
+Use **Files** to browse shared storage, drop one file into the current folder, or download a selected file. Android may restrict some directories. Uploads copy APKs as files. Check the phone and destination before confirming.
 
-**Source preview only.** [Creator recording](docs/creator.md) adds custom quality, MP4 and optional PC audio and webcam tools on the main branch. Both recording modes now include a floating timer, **Pause**, **Resume** and **Stop & Save**. FFmpeg joins resumed parts and keeps the segments. Open **Activity** for recent actions and saved file locations. The v1.1.0 installers above use the earlier standard recorder.
+In **Capture**, click the save path to open the folder, take a PNG screenshot or choose **Record screen**. Standard uses the Mirror settings and saves MKV. [Creator](docs/creator.md) also offers MP4, custom quality and optional PC microphone and webcam inputs.
+
+![Floating recording timer with Open folder, Pause and Stop & Save](docs/recording-controls.png)
+
+**Pause** saves a segment and stops any PC inputs. **Resume** starts the next segment. **Stop & Save** joins the segments without re-encoding and keeps the originals. Closing the toolbar hides it; reopen it from **Capture** or **Sessions**. Choose **Show in folder** to find a saved file. **Activity** keeps the last 60 updates until you quit.
 
 ## Live widgets
 
