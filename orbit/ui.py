@@ -31,6 +31,7 @@ from PyQt6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QScrollArea,
+    QSizePolicy,
     QStackedWidget,
     QStyle,
     QVBoxLayout,
@@ -106,6 +107,7 @@ class Orbit(QMainWindow):
         self.jobs = set()
         self.sessions = {}
         self.scanning = self.closing = False
+        self.rescan = False
         self.actions = []
         self.nav = {}
         self.tools = {
@@ -175,6 +177,10 @@ class Orbit(QMainWindow):
         self.setMinimumHeight(580)
         body.addWidget(self.stack, 1)
         self.status = label("Looking for devices…", "notice", True)
+        # A long path or tool error must not force the window wider than the display.
+        policy = self.status.sizePolicy()
+        policy.setHorizontalPolicy(QSizePolicy.Policy.Ignored)
+        self.status.setSizePolicy(policy)
         self.status.setMinimumHeight(20)
         self.status.setAccessibleName("Status")
         self.status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -320,6 +326,13 @@ class Orbit(QMainWindow):
             row(box, tool_name, self.paths[key], None, locate)
 
         footer = card(layout)
+        self.software = QCheckBox("Use software video decoding")
+        self.software.setToolTip("Try this for blank or frozen video. Applies to new windows.")
+        self.software.setChecked(self.settings.value("softwareDecode", False, type=bool))
+        self.software.toggled.connect(
+            lambda enabled: self.settings.setValue("softwareDecode", enabled)
+        )
+        footer.addWidget(self.software)
         self.reduced = QCheckBox("Reduce motion")
         self.reduced.setChecked(self.settings.value("reduceMotion", False, type=bool))
         self.reduced.toggled.connect(self.set_reduced)
@@ -350,6 +363,7 @@ class Orbit(QMainWindow):
                 row(layout, label(title), None, label(key, "kicker"))
         row(layout, None, button("Close", dialog.accept))
         dialog.exec()
+        dialog.deleteLater()
 
     def set_reduced(self, enabled):
         self.settings.setValue("reduceMotion", enabled)
@@ -389,14 +403,14 @@ class Orbit(QMainWindow):
         self.show_path(key)
         self.say(f"Updated {key} for new sessions.")
         if key == "adb":
-            self.refresh()
+            self.refresh_after_change()
 
     def reset_tools(self):
         self.settings.remove("tools")
         for key in self.tools:
             self.tools[key] = binary(key)
             self.show_path(key)
-        self.refresh()
+        self.refresh_after_change()
         self.say("Restored automatic tool detection.")
 
     def mirror_page(self):
@@ -667,8 +681,13 @@ class Orbit(QMainWindow):
                     self.settings.setValue("wireless", addr)
                 if not retry:
                     self.last = addr
+                    # ADB may already list this phone, in which case refresh
+                    # can skip rebuilding the picker entirely.
+                    index = self.picker.findData(addr)
+                    if index >= 0:
+                        self.picker.setCurrentIndex(index)
                 self.say(f"Connected to {addr}.")
-                self.refresh()
+                self.refresh_after_change()
             elif not retry:
                 self.say(err or out.decode(errors="replace") or "Connection failed.", True)
 
@@ -681,11 +700,13 @@ class Orbit(QMainWindow):
             self.say(error, True)
             return
         self.remember.setChecked(False)
-        self.job(
-            "adb",
-            ["disconnect", addr],
-            lambda ok, out, err: self.say(err or out.decode(errors="replace"), not ok),
-        )
+
+        def disconnected(ok, out, err):
+            self.say(err or out.decode(errors="replace"), not ok)
+            if ok:
+                self.refresh_after_change()
+
+        self.job("adb", ["disconnect", addr], disconnected)
 
     def say(self, msg, error=False):
         self.status.setText(str(msg)[-240:])
@@ -737,6 +758,12 @@ class Orbit(QMainWindow):
             proc.write(stdin)
             proc.closeWriteChannel()
 
+    def refresh_after_change(self):
+        if self.scanning:
+            self.rescan = True
+        else:
+            self.refresh()
+
     def refresh(self):
         if self.scanning or self.closing:
             return
@@ -748,6 +775,10 @@ class Orbit(QMainWindow):
 
         def updated(ok, out, err):
             self.scanning = False
+            if self.rescan:
+                self.rescan = False
+                self.refresh()
+                return
             devices = parse_devices(out.decode(errors="replace")) if ok else []
             if not ok:
                 self.say(err, True)
@@ -894,6 +925,8 @@ class Orbit(QMainWindow):
         )
         proc.started.connect(lambda: self.say("Running  ·  " + name))
         self.say("Starting " + name)
+        if self.software.isChecked():
+            args = [*args, "--hwdec=disabled"]
         proc.start(self.tools["scrcpy"], args)
         return proc
 
@@ -913,6 +946,7 @@ class Orbit(QMainWindow):
 
             row(layout, label(name), None, button("Stop", stop))
         dialog.exec()
+        dialog.deleteLater()
 
     def stop(self, proc):
         creator = self.storage.creator
@@ -925,6 +959,8 @@ class Orbit(QMainWindow):
     def stop_all(self):
         if self.storage.creator:
             self.storage.creator.cancel()
+            self.storage.creator.mic.setChecked(False)
+            self.storage.creator.camera.setChecked(False)
         self.widgets.reset()
         self.controls["private"].setChecked(True)
         for proc in list(self.sessions):

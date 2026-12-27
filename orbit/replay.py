@@ -1,6 +1,7 @@
 """Rolling video using scrcpy -> private local pipe -> FFmpeg stream copy."""
 
 import csv
+import math
 import os
 import re
 import shutil
@@ -23,9 +24,11 @@ def segments(manifest, seconds):
         if len(entry) != 3 or not re.fullmatch(r"part\d{3}\.mkv", entry[0]):
             continue
         try:
-            rows.append((entry[0], float(entry[1]), float(entry[2])))
+            start, end = float(entry[1]), float(entry[2])
         except ValueError:
             continue
+        if math.isfinite(start) and math.isfinite(end) and start < end:
+            rows.append((entry[0], start, end))
     if not rows:
         return [], 0
     selected = [r for r in rows if r[2] > rows[-1][2] - seconds]
@@ -42,6 +45,8 @@ class Replay:
         self.writer = None
         self.server = None
         self.exporting = False
+        self.staging = None
+        self.failure = ""
         self.timer = QTimer(w)
         self.timer.timeout.connect(self.progress)
         w.add_page("Replay", self.build)
@@ -145,8 +150,9 @@ class Replay:
             self.w.say("Finish the current replay first.", True)
             return
         if not self.w.tools["ffmpeg"]:
-            self.w.say("Install FFmpeg or set ORBIT_FFMPEG to its path and restart.", True)
+            self.w.say("Choose FFmpeg in Setup before starting replay.", True)
             return
+        self.failure = ""
         self.model = d.model
         try:
             args = mirror_args(d, self.stream_options())
@@ -266,7 +272,8 @@ class Replay:
     def writer_exit(self, writer, code):
         if writer is self.writer and code:
             error = bytes(writer.readAllStandardError()).decode(errors="replace").strip()
-            self.indicator.setText("Replay stopped: " + (error[-180:] or "FFmpeg failed."))
+            self.failure = "Replay stopped: " + (error[-180:] or "FFmpeg failed.")
+            self.indicator.setText(self.failure)
             self.timer.stop()
             self.save.setEnabled(False)
             self.stop()
@@ -279,20 +286,32 @@ class Replay:
             self.w.say("Wait for a complete segment.", True)
             return
         manifest = Path(self.folder.name) / "snapshot.txt"
+        path = self.w.storage.output("-replay.mkv")
         try:
             manifest.write_text("".join("file '" + name + "'\n" for name in names))
+            self.staging = tempfile.TemporaryDirectory(prefix=".orbit-replay-", dir=path.parent)
         except OSError as exc:
             self.w.say(exc, True)
             return
+        staged = Path(self.staging.name) / path.name
         self.exporting = True
         self.save.setText("Saving…")
         self.save.setEnabled(False)
-        path = self.w.storage.output("-replay.mkv")
 
         def complete(ok, out, err):
             self.exporting = False
             self.save.setText("Save recent clip")
-            self.w.say("Saved " + path.name if ok else err, not ok)
+            try:
+                with self.staging:
+                    if not ok or not staged.stat().st_size:
+                        raise OSError(err or "Replay export did not produce a clip.")
+                    if path.exists():
+                        raise FileExistsError(f"File already exists: {path.name}")
+                    staged.rename(path)
+                self.w.say("Saved " + path.name)
+            except OSError as exc:
+                self.w.say(exc, True)
+            self.staging = None
             if not self.process:
                 self.close()
 
@@ -310,7 +329,7 @@ class Replay:
                 str(manifest),
                 "-c",
                 "copy",
-                str(path),
+                str(staged),
             ],
             complete,
             60000,
@@ -324,6 +343,8 @@ class Replay:
         self.process = None
         if not self.exporting:
             self.close()
+        if self.failure:
+            self.w.say(self.failure, True)
 
     def close(self):
         self.timer.stop()
@@ -333,6 +354,14 @@ class Replay:
         self.quality.setEnabled(True)
         self.buffer.setValue(0)
         self.indicator.setText("Replay is off")
+        if self.staging:
+            try:
+                self.staging.cleanup()
+            except OSError as exc:
+                self.w.say(f"Could not remove unfinished clip: {exc}", True)
+            self.staging = None
+            self.exporting = False
+            self.save.setText("Save recent clip")
         if self.server:
             self.server.close()
             self.server.deleteLater()

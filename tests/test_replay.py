@@ -20,3 +20,7 @@ class ReplayTests(unittest.TestCase):
             segments("part001.mkv,10,12\n../part001.mkv,12,14\nbad", 30), (["part001.mkv"], 2)
         )
         self.assertEqual(segments("", 30), ([], 0))
+        self.assertEqual(
+            segments("part000.mkv,0,2\npart001.mkv,2,inf\npart002.mkv,4,3\n", 30),
+            (["part000.mkv"], 2),
+        )

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Connecting to a phone already listed over Wi-Fi selects it immediately. Background retries preserve the current selection.
+- **Setup → Use software video decoding** helps with blank or frozen windows on PCs with graphics driver problems. It applies to new windows. Long error messages no longer widen the dashboard.
+- Files accepts copy drops only. Cancelled drops leave the source alone. Enter opens the selected app or folder and starts the download dialog for a selected file.
+- Apps ignores damaged favorites entries. Shortcuts from a Python installation use the selected scrcpy path and decoding preference at creation time.
+- Stop All clears idle microphone, webcam and mix selections. Creator size buttons step between Native and valid dimensions.
+- Replay keeps FFmpeg errors visible and publishes clips only after export succeeds.
+
 - The Windows installer now offers **Create desktop shortcut**, checked by default on first install. Orbit stays in the Start menu either way.
 
 - Creator edits now mark one audio track for default playback. Phone audio and PC mic stay separate unless you opt into an additional mix for that recording. Turning off PC studio disarms the mic and webcam.

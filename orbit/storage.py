@@ -55,20 +55,33 @@ def parse_listing(data):
 
 
 class DropList(QListWidget):
-    def dragEnterEvent(self, event):
+    @staticmethod
+    def local_file(event):
+        urls = event.mimeData().urls()
         if (
-            event.mimeData().hasUrls()
-            and len(event.mimeData().urls()) == 1
-            and event.mimeData().urls()[0].isLocalFile()
+            event.possibleActions() & Qt.DropAction.CopyAction
+            and len(urls) == 1
+            and urls[0].isLocalFile()
         ):
-            event.acceptProposedAction()
+            return urls[0].toLocalFile()
+
+    def dragEnterEvent(self, event):
+        if self.local_file(event):
+            event.setDropAction(Qt.DropAction.CopyAction)
+            event.accept()
+        else:
+            event.ignore()
 
     dragMoveEvent = dragEnterEvent
 
     def dropEvent(self, event):
-        if event.mimeData().hasUrls():
-            self.on_file(event.mimeData().urls()[0].toLocalFile())
-            event.acceptProposedAction()
+        # Upload runs asynchronously. Never let the source remove the original.
+        file = self.local_file(event)
+        if file and self.on_file(file):
+            event.setDropAction(Qt.DropAction.CopyAction)
+            event.accept()
+        else:
+            event.ignore()
 
 
 def save_screenshot(data, path):
@@ -126,7 +139,7 @@ class Storage(QObject):
         self.hint = list_hint(self.items, "Files")
         self.items.on_file = lambda file: self.upload(self.w.device, file)
         self.items.setAcceptDrops(True)
-        self.items.itemDoubleClicked.connect(self.open_item)
+        self.items.itemActivated.connect(self.open_item)
         self.scroll = WheelScroll(self.items)
         layout.addWidget(self.items, 1)
         self.transfer = QProgressBar()
@@ -250,6 +263,7 @@ class Storage(QObject):
             self.w.say(f"Uploaded {name}" if ok else message, not ok)
 
         self.send(d, ["push", file, destination], done)
+        return True
 
     def download(self, d):
         item = self.items.currentItem()
@@ -364,8 +378,10 @@ class Storage(QObject):
         if not (creator and creator.plan):
             if options["mute"]:
                 notes.append("Phone audio won’t be recorded.")
-            if options["screen"] and not options["readonly"] and (
-                not creator or creator.preview.isChecked()
+            if (
+                options["screen"]
+                and not options["readonly"]
+                and (not creator or creator.preview.isChecked())
             ):
                 notes.append("The phone screen will turn off.")
         message = " ".join(notes)
@@ -396,8 +412,10 @@ class Storage(QObject):
             return False
 
     def open_folder(self):
-        if self.ensure_folder():
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.folder)))
+        if self.ensure_folder() and not QDesktopServices.openUrl(
+            QUrl.fromLocalFile(str(self.folder))
+        ):
+            self.w.say(f"Could not open {self.folder}.", True)
 
     def output(self, suffix):
         return self.folder / (datetime.now().strftime("Orbit-%Y%m%d-%H%M%S-%f") + suffix)

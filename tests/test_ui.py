@@ -9,9 +9,21 @@ from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtCore import QBuffer, QIODevice, QPoint, QPointF, QProcess, QSettings, Qt
-from PyQt6.QtGui import QImage, QWheelEvent
+from PyQt6.QtCore import (
+    QBuffer,
+    QIODevice,
+    QMimeData,
+    QPoint,
+    QPointF,
+    QProcess,
+    QSettings,
+    Qt,
+    QTimer,
+    QUrl,
+)
+from PyQt6.QtGui import QDropEvent, QImage, QWheelEvent
 from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QMessageBox, QPushButton
 
 from orbit.storage import save_screenshot
 from orbit.ui import Orbit, application
@@ -44,6 +56,335 @@ class DesktopTests(unittest.TestCase):
 
         with patch.object(self.window, "job", side_effect=fake):
             self.window.refresh()
+
+    def test_controls_at_compact_size_and_long_tool_errors(self):
+        w = self.window
+        w.resize(800, 580)
+        w.show()
+        self.connect(b"demo device model:Phone")
+        self.app.processEvents()
+        original = w.width()
+        message = "Cannot open: " + "x" * 225
+        w.say(message, True)
+        for name, (_, tab) in w.nav.items():
+            with self.subTest(page=name), patch.object(w, "job"):
+                tab.click()
+                self.app.processEvents()
+                self.assertFalse(w.grab().isNull())
+                self.assertEqual(w.width(), original)
+                self.assertEqual(w.status.toolTip(), message)
+
+    def test_all_mirror_choices_round_trip_and_launch(self):
+        w = self.window
+        self.connect(b"demo device\nother device")
+        for key, flag in (
+            ("size", "max-size"),
+            ("fps", "max-fps"),
+            ("codec", "video-codec"),
+            ("rate", "video-bit-rate"),
+        ):
+            box = w.controls[key]
+            for i in range(box.count()):
+                box.setCurrentIndex(i)
+                value = box.currentData()
+                with self.subTest(key=key, value=value), patch.object(w, "launch") as launch:
+                    w.start.click()
+                    prefix = f"--{flag}="
+                    args = [a for a in launch.call_args.args[2] if a.startswith(prefix)]
+                    self.assertEqual(args, [prefix + value] if value else [])
+        for name in ("Low bandwidth", "Balanced", "High quality"):
+            w.presets[name].click()
+            self.assertEqual([n for n, b in w.presets.items() if b.isChecked()], [name])
+        w.controls["size"].setCurrentText("Original")
+        w.controls["fps"].setCurrentText("Unlimited")
+        for key in ("mute", "top", "screen", "private", "pad"):
+            w.controls[key].click()
+        before = w.options()
+        next(b for b in w.actions if b.text() == "Save device profile").click()
+        w.picker.setCurrentIndex(1)
+        self.assertTrue(w.options()["private"])
+        w.picker.setCurrentIndex(0)
+        self.assertEqual(w.options(), before)
+        with patch.object(w, "launch") as launch:
+            w.start.click()
+        args = launch.call_args.args[2]
+        for flag in ("--no-audio", "--always-on-top", "--turn-screen-off", "--gamepad=uhid"):
+            self.assertIn(flag, args)
+        self.assertNotIn("--no-clipboard-autosync", args)
+
+    def test_software_decoding_only_for_new_windows(self):
+        w = self.window
+        self.connect(b"demo device")
+        w.tools["scrcpy"] = "fake"
+        with patch.object(w, "new_process", side_effect=[Mock(), Mock()]):
+            w.start.click()
+            w.software.click()
+            w.start.click()
+        before, after = w.sessions
+        self.assertNotIn("--hwdec=disabled", before.start.call_args.args[1])
+        self.assertIn("--hwdec=disabled", after.start.call_args.args[1])
+        self.assertTrue(w.settings.value("softwareDecode", False, type=bool))
+        w.sessions.clear()
+
+    def test_app_shortcut_uses_selected_tool_and_keeps_existing_file(self):
+        w = self.window
+        self.connect(b"demo device")
+        w.tools["scrcpy"] = "/example tools/scrcpy"
+        w.software.click()
+        a = w.apps
+        a.listed = {"org.demo": "Demo"}
+        a.render()
+        a.items.setCurrentIndex(a.results.index(0, 0))
+        with patch("orbit.apps.QStandardPaths.writableLocation", return_value=self.config.name):
+            a.shortcut.click()
+            link = next(Path(self.config.name).glob("Orbit-org.demo.*"))
+            body = link.read_text(encoding="utf-8")
+            self.assertIn(w.tools["scrcpy"], body)
+            self.assertIn("--hwdec=disabled", body)
+            self.assertIn("--no-clipboard-autosync", body)
+            w.software.click()
+            a.shortcut.click()
+            self.assertEqual(link.read_text(encoding="utf-8"), body)
+            self.assertEqual(w.status.objectName(), "error")
+
+    def test_malformed_favorites_are_ignored_without_losing_valid_ones(self):
+        w = self.window
+        w.settings.setValue("favorites", '{"demo":[{}, [], "org.demo"]}')
+        with patch("orbit.ui.binary", return_value=None):
+            other = Orbit(w.settings)
+        self.addCleanup(other.close)
+        self.assertEqual(other.apps.favorites, {"demo": ["org.demo"]})
+
+    def test_widget_preview_drag_pin_and_clear(self):
+        w = self.window
+        self.connect(b"demo device")
+        w.go("Widgets")
+        w.show()
+        self.app.processEvents()
+        widget = w.widgets
+        preview = widget.preview
+        image = QImage(1280, 720, QImage.Format.Format_RGB32)
+        image.fill(Qt.GlobalColor.blue)
+        buffer = QBuffer()
+        buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+        self.assertTrue(image.save(buffer, "PNG"))
+        with patch.object(w, "job") as job:
+            widget.capture(w.device)
+            job.call_args.args[2](True, b"mCurrentOrientation=1", "")
+            job.call_args.args[2](True, bytes(buffer.data()), "")
+        start = preview.area.topLeft() + QPoint(10, 20)
+        for width in (3, 99):
+            end = start + QPoint(width, 49)
+            QTest.mousePress(preview, Qt.MouseButton.LeftButton, pos=start)
+            QTest.mouseMove(preview, end)
+            QTest.mouseRelease(preview, Qt.MouseButton.LeftButton, pos=end)
+            self.assertEqual(widget.pin_btn.isEnabled(), width == 99)
+        with patch.object(w, "launch") as launch:
+            widget.pin_btn.click()
+        args = launch.call_args.args[2]
+        for flag in (
+            "--crop=200:400:80:40",
+            "--no-audio",
+            "--always-on-top",
+            "--no-clipboard-autosync",
+        ):
+            self.assertIn(flag, args)
+        w.stop_all()
+        self.assertIsNone(preview.source)
+        self.assertFalse(widget.pin_btn.isEnabled())
+
+    def test_sessions_stop_only_the_selected_process(self):
+        w = self.window
+        self.connect(b"demo device")
+        first, second = Mock(), Mock()
+        w.sessions = {first: "Mirror", second: "Widget"}
+
+        def stop_second():
+            dialog = self.app.activeModalWidget()
+            buttons = [b for b in dialog.findChildren(QPushButton) if b.text() == "Stop"]
+            buttons[1].click()
+
+        QTimer.singleShot(0, stop_second)
+        w.running.click()
+        first.terminate.assert_not_called()
+        second.terminate.assert_called_once()
+        w.sessions.clear()
+
+    def test_switch_to_already_connected_wireless_phone(self):
+        w = self.window
+        devices = b"usb device\n10.0.0.2:31337 device"
+        self.connect(devices)
+        w.host.setText("10.0.0.2")
+        w.port.setText("31337")
+        with patch.object(w, "job") as job:
+            w.connect_wifi()
+            job.call_args.args[2](True, b"already connected to 10.0.0.2:31337", "")
+            job.call_args.args[2](True, devices, "")
+        self.assertEqual(w.device.serial, "10.0.0.2:31337")
+        self.assertEqual(w.settings.value("last"), w.device.serial)
+        w.picker.setCurrentIndex(0)
+        w.saved = "10.0.0.2:31337"
+        with patch.object(w, "job") as job:
+            w.connect_wifi(True)
+            job.call_args.args[2](True, b"connected to 10.0.0.2:31337", "")
+            job.call_args.args[2](True, devices, "")
+        self.assertEqual(w.device.serial, "usb")
+
+    def test_wireless_connect_during_scan_and_disconnect_refresh(self):
+        w = self.window
+        self.connect(b"usb device")
+        w.host.setText("192.168.1.7")
+        w.port.setText("30555")
+        w.remember.click()
+        with patch.object(w, "job") as job:
+            w.refresh()
+            first = job.call_args.args[2]
+            w.connect_wifi()
+            job.call_args.args[2](True, b"connected to 192.168.1.7:30555", "")
+            first(True, b"old device", "")
+            self.assertEqual(w.device.serial, "usb")
+            self.assertEqual(job.call_args.args[1], ["devices", "-l"])
+            job.call_args.args[2](True, b"usb device\n192.168.1.7:30555 device", "")
+            self.assertEqual(w.device.serial, w.saved)
+            w.disconnect_wifi()
+            job.call_args.args[2](True, b"disconnected", "")
+            self.assertEqual(job.call_args.args[1], ["devices", "-l"])
+            job.call_args.args[2](True, b"usb device", "")
+        self.assertFalse(w.saved)
+        self.assertEqual(w.device.serial, "usb")
+
+    def test_wireless_buttons_validate_and_handle_pairing(self):
+        w = self.window
+        w.go("Wireless")
+        buttons = {b.text(): b for b in w.stack.currentWidget().findChildren(QPushButton)}
+        with patch.object(w, "job") as job:
+            for name in ("Connect", "Pair", "Disconnect"):
+                buttons[name].click()
+                self.assertEqual(w.status.objectName(), "error")
+            w.host.setText("192.168.0.42")
+            w.pair_port.setText("1234")
+            w.code.setText("123")
+            buttons["Pair"].click()
+            job.assert_not_called()
+            for success in (True, False):
+                w.code.setText("012345")
+                buttons["Pair"].click()
+                args = job.call_args.args
+                self.assertEqual(args[1], ["pair", "192.168.0.42:1234"])
+                self.assertEqual(args[4], b"012345\n")
+                self.assertEqual(w.code.text(), "")
+                args[2](success, b"Successfully paired" if success else b"", "")
+                self.assertEqual(w.status.objectName(), "notice" if success else "error")
+            w.port.setText("12345")
+            buttons["Connect"].click()
+            job.call_args.args[2](True, b"failed to connect", "")
+            self.assertEqual(w.status.objectName(), "error")
+            self.assertFalse(w.connecting)
+
+    def test_drop_never_moves_source_and_cancel_rejects_drop(self):
+        self.connect(b"demo device")
+        w = self.window
+        files = w.storage
+        files.loaded = True
+        file = Path(self.config.name) / "test file.txt"
+        file.write_bytes(b"example")
+        mime = QMimeData()
+        url = QUrl.fromLocalFile(str(file))
+        mime.setUrls([url])
+
+        def drop(actions=Qt.DropAction.CopyAction | Qt.DropAction.MoveAction):
+            event = QDropEvent(
+                QPointF(10, 10),
+                actions,
+                mime,
+                Qt.MouseButton.LeftButton,
+                Qt.KeyboardModifier.ShiftModifier,
+            )
+            files.items.dropEvent(event)
+            return event
+
+        with patch.object(w, "job") as job, patch("orbit.storage.QMessageBox.question") as ask:
+            ask.return_value = QMessageBox.StandardButton.No
+            self.assertFalse(drop().isAccepted())
+            self.assertFalse(drop(Qt.DropAction.MoveAction).isAccepted())
+            mime.setUrls([url, url])
+            self.assertFalse(drop().isAccepted())
+            job.assert_not_called()
+            mime.setUrls([url])
+            ask.return_value = QMessageBox.StandardButton.Yes
+            event = drop()
+            self.assertTrue(event.isAccepted())
+            self.assertEqual(event.dropAction(), Qt.DropAction.CopyAction)
+            self.assertEqual(job.call_args.args[1][-2:], [str(file), "/sdcard/test file.txt"])
+            job.call_args.args[2](False, b"", "failed")
+            self.assertEqual(file.read_bytes(), b"example")
+            self.assertTrue(files.transfer.isHidden())
+
+    def test_failed_download_preserves_existing_file_and_removes_partial(self):
+        self.connect(b"demo device")
+        w = self.window
+        s = w.storage
+        target = Path(self.config.name) / "received.txt"
+        target.write_bytes(b"original")
+        with (
+            patch.object(w, "job") as job,
+            patch("orbit.storage.QFileDialog.getSaveFileName", return_value=(str(target), "")),
+        ):
+            s.reload(w.device)
+            job.call_args.args[2](True, b"ffile.txt\0", "")
+            s.items.setCurrentRow(0)
+            for ok in (False, True):
+                s.download_btn.click()
+                part = s.partial
+                part.write_bytes(b"new")
+                job.call_args.args[2](ok, b"", "" if ok else "disconnected")
+                self.assertFalse(part.exists())
+                self.assertIsNone(s.partial)
+                self.assertEqual(target.read_bytes(), b"new" if ok else b"original")
+
+    def test_stop_all_disarms_idle_creator_and_size_steps_stay_valid(self):
+        c = self.open_creator()
+        c.long_side.setValue(322)
+        c.long_side.stepDown()
+        self.assertEqual(c.long_side.value(), 320)
+        c.long_side.stepDown()
+        self.assertEqual(c.long_side.value(), 0)
+        c.long_side.stepUp()
+        self.assertEqual(c.long_side.value(), 320)
+        c.studio.click()
+        c.mic.click()
+        c.mix.click()
+        c.camera.click()
+        self.window.stop_all()
+        for control in (c.camera, c.mic, c.mix):
+            self.assertFalse(control.isChecked())
+        self.assertFalse(c.voice.isEnabled())
+        self.assertFalse(c.video.isEnabled())
+
+    def test_replay_failed_export_cleans_partial_and_writer_error_survives_stop(self):
+        w = self.window
+        r = w.replay
+        w.storage.folder = Path(self.config.name) / "failed-replay"
+        r.folder = tempfile.TemporaryDirectory()
+        Path(r.folder.name, "index.csv").write_text("part000.mkv,0,2\n")
+        r.process = Mock()
+        with patch.object(w, "job") as job:
+            r.export()
+            args = job.call_args.args
+            partial = Path(args[1][-1])
+            partial.write_bytes(b"incomplete")
+            args[2](False, b"", "out of space")
+        self.assertFalse(partial.exists())
+        self.assertFalse(partial.parent.exists())
+        self.assertFalse(list(w.storage.folder.glob("*-replay.mkv")))
+        self.assertFalse(r.exporting)
+        r.writer = Mock()
+        r.writer.readAllStandardError.return_value = b"disk error"
+        r.writer_exit(r.writer, 1)
+        w.say("Ended")
+        r.ended()
+        self.assertIn("disk error", w.status.text())
+        self.assertEqual(w.status.objectName(), "error")
 
     def test_mirror_offers_setup_until_phone_is_ready(self):
         w = self.window
@@ -884,16 +1225,21 @@ class DesktopTests(unittest.TestCase):
             self.assertGreaterEqual(duration, 119)
             self.assertLessEqual(len(list(tmp.glob("part*.mkv"))), 68)
             self.assertLess(duration, 124)
-            r.export()
-            until(lambda: not r.exporting)
-            clip = next(w.storage.folder.glob("*-replay.mkv"))
-            reader = imageio_ffmpeg.read_frames(str(clip))
-            try:
-                meta = next(reader)
-                self.assertTrue(118 <= meta["duration"] <= 124, meta)
-                self.assertEqual(len(next(reader)), 160 * 120 * 3)
-            finally:
-                reader.close()
+            for index, length in enumerate((30, 60, 120)):
+                r.duration.setCurrentIndex(index)
+                r.progress()
+                before = set(w.storage.folder.glob("*-replay.mkv"))
+                r.save.click()
+                until(lambda: not r.exporting)
+                clips = set(w.storage.folder.glob("*-replay.mkv")) - before
+                self.assertEqual(len(clips), 1, w.status.text())
+                reader = imageio_ffmpeg.read_frames(str(clips.pop()))
+                try:
+                    meta = next(reader)
+                    self.assertTrue(length - 2 <= meta["duration"] <= length + 4, meta)
+                    self.assertEqual(len(next(reader)), 160 * 120 * 3)
+                finally:
+                    reader.close()
         finally:
             if source.poll() is None:
                 source.kill()

@@ -27,10 +27,12 @@ from .style import button, label
 class Dimension(QSpinBox):
     def stepBy(self, steps):
         # Native (0) sits directly below the smallest usable custom size.
-        if self.value() == 0 and steps > 0:
+        if self.value() < 320 and steps > 0:
             self.setValue(320)
         elif self.value() <= 320 and steps < 0:
             self.setValue(0)
+        elif self.value() > 320 and self.value() + steps * self.singleStep() < 320:
+            self.setValue(320)
         else:
             super().stepBy(steps)
 

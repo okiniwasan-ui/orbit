@@ -33,27 +33,31 @@ def app_args(package):
     return ["--new-display=1024x768", "--flex-display", "--keep-active", "--start-app=" + package]
 
 
-def shortcut(serial, package, platform, launcher=None):
+def shortcut(serial, package, platform, launcher=None, *, software=False, scrcpy=None):
     # Write only literal, allowlisted tokens. Never include arbitrary app labels.
     if not re.fullmatch(r"[A-Za-z0-9.:_-]+", serial):
         raise ValueError("This device identifier cannot be used in a desktop shortcut.")
     flags = ["--serial=" + serial, *app_args(package), "--no-audio", "--no-clipboard-autosync"]
     program = "scrcpy"
     if launcher:
-        if any(c in launcher for c in "\r\n\0"):
-            raise ValueError("Invalid path for an Orbit shortcut.")
         flags = ["--launch-app", serial, package]
+    elif software:
+        flags.append("--hwdec=disabled")
+    executable = launcher or scrcpy
+    if executable:
+        if any(c in executable for c in "\r\n\0"):
+            raise ValueError("Invalid path for an Orbit shortcut.")
         if platform == "win32":
-            if '"' in launcher:
+            if '"' in executable:
                 raise ValueError("Invalid Windows shortcut path.")
-            program = '"' + launcher.replace("%", "%%") + '"'
+            program = '"' + executable.replace("%", "%%") + '"'
         elif platform == "darwin":
-            program = shlex.quote(launcher)
+            program = shlex.quote(executable)
         else:
             # Escape shell-reserved characters, then Desktop Entry string escapes.
             program = (
                 '"'
-                + re.sub(r'([\\`"$])', r"\\\1", launcher).replace("\\", "\\\\").replace("%", "%%")
+                + re.sub(r'([\\`"$])', r"\\\1", executable).replace("\\", "\\\\").replace("%", "%%")
                 + '"'
             )
     command = program + " " + " ".join(flags)
@@ -113,7 +117,10 @@ class AppRow(QStyledItemDelegate):
 class Apps:
     def __init__(self, window):
         self.w = window
-        self.favorites = saved_mapping(window.settings, "favorites", list)
+        self.favorites = {
+            serial: [pkg for pkg in packages if isinstance(pkg, str)]
+            for serial, packages in saved_mapping(window.settings, "favorites", list).items()
+        }
         self.generation = 0
         window.add_page("Apps", self.build)
         self.reset()
@@ -143,7 +150,7 @@ class Apps:
         self.results.setSortRole(FAVORITE_ORDER)
         self.results.sort(0)
         self.items.setModel(self.results)
-        self.items.doubleClicked.connect(lambda _: self.launch(self.w.device))
+        self.items.activated.connect(lambda _: self.launch(self.w.device))
         self.scroll = WheelScroll(self.items)
         layout.addWidget(self.items, 1)
         self.star = self.w.needs_device("Favorite", self.favorite)
@@ -293,7 +300,14 @@ class Apps:
                         if sys.platform == "linux"
                         else sys.executable
                     )
-                ext, body = shortcut(d.serial, package, sys.platform, launcher)
+                ext, body = shortcut(
+                    d.serial,
+                    package,
+                    sys.platform,
+                    launcher,
+                    software=self.w.software.isChecked(),
+                    scrcpy=self.w.tools["scrcpy"],
+                )
                 desktop = QStandardPaths.writableLocation(
                     QStandardPaths.StandardLocation.DesktopLocation
                 )

@@ -60,6 +60,7 @@ def launch_shortcut(serial, package):
             *app_args(package),
             "--no-audio",
             "--no-clipboard-autosync",
+            *(["--hwdec=disabled"] if settings.value("softwareDecode", False, type=bool) else []),
         ],
         env=external_environment(tools),
         check=False,
