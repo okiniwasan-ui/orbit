@@ -77,7 +77,7 @@ In **Capture**, click the save path to open the folder, take a PNG screenshot or
 
 In **Widgets**, get a preview, drag over a region, then choose **Pin live widget**. The always-on-top crop accepts clicks and key presses through scrcpy, with audio and automatic clipboard sync off. The preview stays in memory. This follows coordinates on the main display, so changing screens can expose different content. Re-select after rotating. A device must report its display orientation to ADB.
 
-<img src="docs/widgets.png" width="70%" alt="Selecting the Android stopwatch on Orbit's Widgets page"> <img src="docs/stopwatch.png" width="24%" alt="The pinned, running stopwatch after a click from the desktop">
+[Try it with the stopwatch on your phone](#pin-a-stopwatch).
 
 ## Instant replay
 

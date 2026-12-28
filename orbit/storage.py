@@ -15,13 +15,14 @@ from PyQt6.QtCore import (
     QObject,
     QSaveFile,
     QStandardPaths,
+    QStringListModel,
     Qt,
     QThreadPool,
     QUrl,
     pyqtSignal,
 )
 from PyQt6.QtGui import QDesktopServices, QImageReader
-from PyQt6.QtWidgets import QFileDialog, QListWidget, QListWidgetItem, QMessageBox, QProgressBar
+from PyQt6.QtWidgets import QFileDialog, QListView, QMessageBox, QProgressBar
 
 from .core import mirror_args
 from .recorder import Recorder
@@ -57,7 +58,52 @@ def parse_listing(data):
     return sorted(rows, key=lambda pair: (not pair[0], pair[1].casefold()))
 
 
-class DropList(QListWidget):
+class FileList(QStringListModel):
+    """Serve visible rows directly from the parsed directory listing."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.folder_count = 0
+        self.folder_icon = glyph("Folder", "#b3b5ff")
+        self.file_icon = glyph("File")
+
+    def replace(self, rows):
+        # parse_listing places directories first. Let Qt handle row lookup
+        # and layout without a Python callback for each offscreen entry.
+        self.folder_count = sum(directory for directory, _ in rows)
+        self.setStringList([name for _, name in rows])
+
+    def flags(self, index):
+        if not index.isValid():
+            return Qt.ItemFlag.NoItemFlags
+        return (
+            Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemNeverHasChildren
+        )
+
+    def data(self, index, role=Qt.ItemDataRole.DisplayRole):
+        if not index.isValid() or index.row() >= self.rowCount():
+            return None
+        directory = index.row() < self.folder_count
+        if role == Qt.ItemDataRole.DecorationRole:
+            return self.folder_icon if directory else self.file_icon
+        if role == Qt.ItemDataRole.AccessibleTextRole:
+            name = super().data(index)
+            return f"Folder, {name}" if directory else f"File, {name}"
+        if role == DATA:
+            return directory, super().data(index)
+        return super().data(index, role)
+
+
+class DropList(QListView):
+    def keyPressEvent(self, event):
+        # Keep plain Return consistent even on platforms with other activation shortcuts.
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and not event.modifiers():
+            if self.currentIndex().isValid() and not event.isAutoRepeat():
+                self.activated.emit(self.currentIndex())
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
     @staticmethod
     def local_file(event):
         urls = event.mimeData().urls()
@@ -136,12 +182,14 @@ def select_in_explorer(path):
 
 
 class Storage(QObject):
+    listing_ready = pyqtSignal(int, object, bool)
     screenshot_finished = pyqtSignal(str, bool)
     explorer_finished = pyqtSignal(object, bool)
 
     def __init__(self, window):
         super().__init__(window)
         self.local_jobs = QThreadPool(self)
+        self.listing_ready.connect(self.show_listing)
         self.shot_pending = False
         self.screenshot_finished.connect(self.finish_shot)
         self.explorer_finished.connect(self.explorer_result)
@@ -167,12 +215,15 @@ class Storage(QObject):
             self.reload_btn,
         )
         self.items = DropList()
+        self.listing = FileList(self.items)
+        self.items.setModel(self.listing)
+        self.items.setEditTriggers(QListView.EditTrigger.NoEditTriggers)
         self.items.setUniformItemSizes(True)
         self.items.setAccessibleName("Shared storage")
         self.hint = list_hint(self.items, "Files")
         self.items.on_file = lambda file: self.upload(self.w.device, file)
         self.items.setAcceptDrops(True)
-        self.items.itemActivated.connect(self.open_item)
+        self.items.activated.connect(self.open_item)
         self.scroll = WheelScroll(self.items)
         layout.addWidget(self.items, 1)
         self.transfer = QProgressBar()
@@ -182,10 +233,10 @@ class Storage(QObject):
         layout.addWidget(self.transfer)
         self.download_btn = self.w.needs_device("Download", self.download)
         self.upload_btn = self.w.needs_device("Upload file", self.upload, True)
-        self.items.currentItemChanged.connect(self.update_actions)
+        self.items.selectionModel().currentChanged.connect(self.update_actions)
         row(
             layout,
-            label("Double-click to open or drop a file here.", "caption", True),
+            label("Enter or double-click to open. Drop a file to upload.", "caption", True),
             self.download_btn,
             self.upload_btn,
         ).setStretch(0, 1)
@@ -201,9 +252,9 @@ class Storage(QObject):
         busy = self.recorder.phase
         self.record_btn.setEnabled(bool(self.w.device and self.w.device.ready and not busy))
         available = self.loaded and self.transfer.isHidden()
-        item = self.items.currentItem()
+        item = self.items.currentIndex().data(DATA)
         self.upload_btn.setEnabled(available)
-        self.download_btn.setEnabled(bool(available and item and not item.data(DATA)[0]))
+        self.download_btn.setEnabled(bool(available and item and not item[0]))
 
     def reset(self):
         self.generation += 1
@@ -211,7 +262,7 @@ class Storage(QObject):
         self.path = ROOT
         self.loaded = False
         self.breadcrumb.setText(str(ROOT))
-        self.items.clear()
+        self.listing.replace([])
         self.hint("Connect a phone to browse shared storage.")
         self.update_actions()
 
@@ -233,7 +284,7 @@ class Storage(QObject):
             return
         self.generation += 1
         token = self.generation
-        self.items.clear()
+        self.listing.replace([])
         self.loaded = False
         self.loading = True
         self.breadcrumb.setText(str(self.path))
@@ -244,25 +295,29 @@ class Storage(QObject):
         def display(ok, out, err):
             if token != self.generation:
                 return
-            self.loading = False
-            self.update_actions()
             if not ok:
+                self.loading = False
+                self.update_actions()
                 self.hint("Could not open this folder. Go up or reload.")
                 self.w.say(err or "This directory cannot be read.", True)
                 return
-            self.loaded = True
-            folder_icon = glyph("Folder", "#b3b5ff")
-            file_icon = glyph("File")
-            for directory, name in parse_listing(out):
-                item = QListWidgetItem(folder_icon if directory else file_icon, name)
-                item.setData(DATA, (directory, name))
-                self.items.addItem(item)
-            self.hint("" if self.items.count() else "This folder is empty.")
-            self.update_actions()
-            if announce and self.w.heading.text() == "Files":
-                self.w.say(f"Loaded {self.items.count()} items · {self.path}")
+            self.local_jobs.start(
+                lambda: self.listing_ready.emit(token, parse_listing(out), announce)
+            )
 
         self.w.job("adb", ["-s", device.serial, "shell", "-T", listing_command(self.path)], display)
+
+    def show_listing(self, token, rows, announce):
+        # A device switch can also happen after ADB finishes, while sorting.
+        if token != self.generation or self.w.closing:
+            return
+        self.listing.replace(rows)
+        self.loading = False
+        self.loaded = True
+        self.hint("" if rows else "This folder is empty.")
+        self.update_actions()
+        if announce and self.w.heading.text() == "Files":
+            self.w.say(f"Loaded {len(rows)} items · {self.path}")
 
     def send(self, d, args, done):
         self.transfer.show()
@@ -291,10 +346,9 @@ class Storage(QObject):
             self.w.say("Choose a single local file to upload.", True)
             return
         name = local.name
-        for i in range(self.items.count()):
-            if self.items.item(i).data(DATA)[1] == name:
-                self.w.say("An entry with that name exists. Rename the local file first.", True)
-                return
+        if name in self.listing.stringList():
+            self.w.say("An entry with that name exists. Rename the local file first.", True)
+            return
         destination = str(self.path / name)
         if (
             QMessageBox.question(
@@ -319,14 +373,15 @@ class Storage(QObject):
         return True
 
     def download(self, d):
-        item = self.items.currentItem()
-        if not self.transfer.isHidden() or not item or item.data(DATA)[0]:
+        item = self.items.currentIndex().data(DATA)
+        if not self.transfer.isHidden() or not item or item[0]:
             self.w.say("Select a file and wait for any active transfer to finish.", True)
             return
-        name = item.data(DATA)[1]
+        token = self.generation
+        name = item[1]
         source = str(self.path / name)
         target = QFileDialog.getSaveFileName(self.w, "Download file", name.replace(":", "_"))[0]
-        if not target or d != self.w.device:
+        if not target or d != self.w.device or token != self.generation:
             self.w.say("Download cancelled.")
             return
         try:

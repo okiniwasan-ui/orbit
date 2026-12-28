@@ -27,7 +27,7 @@ from PyQt6.QtGui import QDropEvent, QImage, QWheelEvent
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QListWidget, QMessageBox, QPushButton
 
-from orbit.storage import save_screenshot
+from orbit.storage import parse_listing, save_screenshot
 from orbit.ui import Orbit, application
 
 
@@ -218,7 +218,7 @@ class DesktopTests(unittest.TestCase):
         self.assertTrue(image.save(buffer, "PNG"))
         return bytes(buffer.data())
 
-    def finish_preview(self):
+    def finish_local_jobs(self):
         self.assertTrue(self.window.storage.local_jobs.waitForDone(5000))
         self.app.processEvents()
 
@@ -231,7 +231,7 @@ class DesktopTests(unittest.TestCase):
         widget = w.widgets
         preview = widget.preview
         self.request_preview(self.preview_png(1280, 720), orientation=1)
-        self.finish_preview()
+        self.finish_local_jobs()
         start = preview.area.topLeft() + QPoint(10, 20)
         for width in (3, 99):
             end = start + QPoint(width, 49)
@@ -260,7 +260,7 @@ class DesktopTests(unittest.TestCase):
         w.show()
         self.app.processEvents()
         self.request_preview(self.preview_png(1084, 2400))
-        self.finish_preview()
+        self.finish_local_jobs()
         p = w.widgets.preview
         self.assertEqual(p.source_size, QSize(1084, 2400))
         self.assertEqual(p.pixmap().size(), QSize(185, 410))
@@ -298,7 +298,7 @@ class DesktopTests(unittest.TestCase):
                 message = w.status.text()
             finally:
                 resume.set()
-                self.finish_preview()
+                self.finish_local_jobs()
         self.assertIsNone(w.widgets.preview.source_size)
         self.assertTrue(w.widgets.preview.pixmap().isNull())
         self.assertFalse(w.widgets.pin_btn.isEnabled())
@@ -308,11 +308,11 @@ class DesktopTests(unittest.TestCase):
         w = self.window
         self.connect(b"demo device")
         self.request_preview(b"bad screenshot")
-        self.finish_preview()
+        self.finish_local_jobs()
         self.assertIn("unavailable", w.widgets.details.text())
         self.assertTrue(w.widgets.preview_btn.isEnabled())
         self.request_preview(self.preview_png(720, 1280))
-        self.finish_preview()
+        self.finish_local_jobs()
         self.assertEqual(w.widgets.preview.source_size, QSize(720, 1280))
         self.assertFalse(w.widgets.pin_btn.isEnabled())
 
@@ -435,6 +435,10 @@ class DesktopTests(unittest.TestCase):
             job.assert_not_called()
             mime.setUrls([url])
             ask.return_value = QMessageBox.StandardButton.Yes
+            files.listing.replace([(False, file.name)])
+            self.assertFalse(drop().isAccepted())
+            job.assert_not_called()
+            files.listing.replace([])
             event = drop()
             self.assertTrue(event.isAccepted())
             self.assertEqual(event.dropAction(), Qt.DropAction.CopyAction)
@@ -455,7 +459,8 @@ class DesktopTests(unittest.TestCase):
         ):
             s.reload(w.device)
             job.call_args.args[2](True, b"ffile.txt\0", "")
-            s.items.setCurrentRow(0)
+            self.finish_local_jobs()
+            s.items.setCurrentIndex(s.listing.index(0, 0))
             for ok in (False, True):
                 s.download_btn.click()
                 part = s.partial
@@ -660,6 +665,88 @@ class DesktopTests(unittest.TestCase):
             image.save.assert_called_once()
         self.assertFalse(path.exists())
 
+    def test_switch_phone_during_background_folder_sort(self):
+        self.connect(b"a device\nb device")
+        w = self.window
+        files = w.storage
+        started, resume = Event(), Event()
+        workers = []
+
+        def slow_listing(data):
+            workers.append(get_ident())
+            started.set()
+            resume.wait(5)
+            return parse_listing(data)
+
+        with patch.object(w, "job") as job, patch("orbit.storage.parse_listing", slow_listing):
+            w.go("Files")
+            try:
+                job.call_args.args[2](True, b"fprivate.txt\0", "")
+                self.assertTrue(started.wait(3))
+                self.assertNotEqual(workers[0], get_ident())
+                self.assertTrue(files.loading)
+                self.assertFalse(files.upload_btn.isEnabled())
+                w.go("Mirror")
+                w.picker.setCurrentIndex(1)
+            finally:
+                resume.set()
+                self.finish_local_jobs()
+            self.assertFalse(files.loading)
+            self.assertFalse(files.loaded)
+            self.assertFalse(files.download_btn.isEnabled())
+            self.assertEqual(files.listing.rowCount(), 0)
+
+    def test_large_folder_keyboard_navigation_and_accessible_names(self):
+        self.connect(b"demo device")
+        w = self.window
+        w.show()
+        files = w.storage
+        photos = b"".join(f"fIMG_{i:05}.jpg\0".encode() for i in reversed(range(20000)))
+        with patch.object(w, "job") as job:
+            w.go("Files")
+            job.call_args.args[2](True, photos + b"dPictures\0", "")
+            self.finish_local_jobs()
+            self.assertEqual(files.listing.rowCount(), 20001)
+            folder = files.listing.index(0, 0)
+            last = files.listing.index(20000, 0)
+            self.assertEqual(folder.data(Qt.ItemDataRole.AccessibleTextRole), "Folder, Pictures")
+            self.assertEqual(last.data(Qt.ItemDataRole.AccessibleTextRole), "File, IMG_19999.jpg")
+            self.assertFalse(last.flags() & Qt.ItemFlag.ItemIsEditable)
+            files.items.setCurrentIndex(last)
+            self.assertTrue(files.download_btn.isEnabled())
+            files.items.setCurrentIndex(folder)
+            QTest.keyClick(files.items, Qt.Key.Key_Return)
+            self.assertEqual(str(files.path), "/sdcard/Pictures")
+            self.assertFalse(files.download_btn.isEnabled())
+            self.assertEqual(files.listing.rowCount(), 0)
+            job.call_args.args[2](True, b"", "")
+            self.finish_local_jobs()
+            self.assertTrue(files.loaded)
+            self.assertTrue(files.up_btn.isEnabled())
+
+    def test_reload_during_save_dialog_cancels_download(self):
+        self.connect(b"demo device")
+        w = self.window
+        files = w.storage
+
+        def change_folder(*args):
+            files.reload(w.device)
+            return str(Path(self.config.name) / "cancelled.txt"), ""
+
+        with (
+            patch.object(w, "job") as job,
+            patch("orbit.storage.QFileDialog.getSaveFileName", side_effect=change_folder),
+        ):
+            files.reload(w.device)
+            job.call_args.args[2](True, b"fnote.txt\0", "")
+            self.finish_local_jobs()
+            files.items.setCurrentIndex(files.listing.index(0, 0))
+            job.reset_mock()
+            files.download_btn.click()
+            self.assertEqual(job.call_count, 1)
+            self.assertIn("shell", job.call_args.args[1])
+            self.assertTrue(files.transfer.isHidden())
+
     def test_file_actions_only_enable_when_ready(self):
         self.connect(b"a device")
         w = self.window
@@ -668,10 +755,11 @@ class DesktopTests(unittest.TestCase):
             files.reload(w.device)
             self.assertFalse(files.upload_btn.isEnabled())
             job.call_args.args[2](True, b"dPictures\0fnote.txt\0", "")
+            self.finish_local_jobs()
             self.assertTrue(files.upload_btn.isEnabled())
-            files.items.setCurrentRow(0)
+            files.items.setCurrentIndex(files.listing.index(0, 0))
             self.assertFalse(files.download_btn.isEnabled())
-            files.items.setCurrentRow(1)
+            files.items.setCurrentIndex(files.listing.index(1, 0))
             self.assertTrue(files.download_btn.isEnabled())
             files.send(w.device, ["pull"], lambda ok, err: None)
             self.assertFalse(files.download_btn.isEnabled())
@@ -919,7 +1007,7 @@ class DesktopTests(unittest.TestCase):
         w.show()
         w.go("Files")
         view = w.storage.items
-        view.addItems([str(i) for i in range(300)])
+        w.storage.listing.replace([(False, str(i)) for i in range(300)])
         self.app.processEvents()
         motion = w.storage.scroll.motion
 
@@ -1017,7 +1105,7 @@ class DesktopTests(unittest.TestCase):
             apps_done(True, b"* Demo com.demo", "")
             orientation_done(True, b"mCurrentOrientation=0", "")
             job.assert_not_called()
-        self.assertEqual(w.storage.items.count(), 0)
+        self.assertEqual(w.storage.listing.rowCount(), 0)
         self.assertEqual(w.apps.items.model().rowCount(), 0)
         self.assertFalse(w.storage.loaded)
 
