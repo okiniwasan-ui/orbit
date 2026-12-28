@@ -1038,6 +1038,7 @@ class Orbit(QMainWindow):
         else:
             self.hint.setText("Enable USB debugging and connect a data cable.")
         if previous != d:
+            self.replay.cancel_start()
             self.storage.reset()
             self.apps.reset()
             self.widgets.reset()
@@ -1140,6 +1141,7 @@ class Orbit(QMainWindow):
         QTimer.singleShot(3000, lambda: proc in self.sessions and proc.kill())
 
     def stop_all(self):
+        self.replay.cancel_start()
         self.storage.recorder.abort()
         if self.storage.creator:
             self.storage.creator.mic.setChecked(False)

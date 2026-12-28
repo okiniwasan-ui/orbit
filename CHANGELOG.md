@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Replay** lets you switch pages or press **Stop replay** while FFmpeg starts. Changing phones or using **Stop all sessions** during startup cancels the pending mirror.
 - **Files** sorts large folders in the background and identifies files and folders for screen readers. Switching phones discards pending results. Reloading a folder while choosing a save location cancels the download.
 - **Replay** clears temporary video in the background after the writer exits. You can switch pages or start another replay while the previous buffer is being removed.
 - **Widgets** prepares previews in the background and keeps only the thumbnail and screen dimensions after processing. Orbit now rounds the crop inward on all four edges, including when the preview has an odd width or height.

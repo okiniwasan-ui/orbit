@@ -507,6 +507,7 @@ class DesktopTests(unittest.TestCase):
         self.assertFalse(list(w.storage.folder.glob("*-replay.mkv")))
         self.assertFalse(r.exporting)
         r.writer = Mock()
+        r.writer.state.return_value = QProcess.ProcessState.NotRunning
         r.writer.readAllStandardError.return_value = b"disk error"
         r.writer_exit(r.writer, 1)
         w.say("Ended")
@@ -785,6 +786,107 @@ class DesktopTests(unittest.TestCase):
         self.assertFalse(r.save.isEnabled())
         self.assertEqual(r.buffer.value(), 0)
 
+    def test_replay_start_allows_navigation_before_writer_is_ready(self):
+        w = self.window
+        self.connect(b"demo device")
+        w.tools["ffmpeg"] = sys.executable
+        w.show()
+        w.go("Replay")
+        r = w.replay
+        writer = w.new_process()
+        with (
+            patch.object(w, "new_process", return_value=writer),
+            patch.object(writer, "start"),
+            patch.object(writer, "waitForStarted") as wait,
+            patch.object(w, "launch") as launch,
+        ):
+            r.begin.click()
+            wait.assert_not_called()
+            launch.assert_not_called()
+            self.assertTrue(r.stop_btn.isVisible())
+            self.assertFalse(r.save.isEnabled())
+            self.assertFalse(r.timer.isActive())
+            w.nav["Mirror"][1].click()
+            self.app.processEvents()
+            self.assertEqual(w.heading.text(), "Mirror")
+            writer.started.emit()
+            launch.assert_called_once()
+            device, title, flags, _ = launch.call_args.args
+            self.assertEqual(device, w.device)
+            self.assertEqual(title, "Replay")
+            self.assertIn("--no-audio", flags)
+            self.assertIn("--no-clipboard-autosync", flags)
+            self.assertTrue(r.timer.isActive())
+            self.assertFalse(r.startup.isActive())
+            r.ended()
+
+    def test_cancel_pending_replay_ignores_old_writer_after_restart(self):
+        w = self.window
+        self.connect(b"a device\nb device")
+        w.tools["ffmpeg"] = sys.executable
+        r = w.replay
+        for action in ("stop", "stop_all", "switch", "timeout"):
+            with self.subTest(action=action), patch.object(w, "launch") as launch:
+                old, new = w.new_process(), w.new_process()
+                with (
+                    patch.object(w, "new_process", side_effect=[old, new]),
+                    patch.object(old, "start"),
+                    patch.object(new, "start"),
+                    patch.object(old, "state", return_value=QProcess.ProcessState.Starting),
+                    patch.object(old, "kill") as kill,
+                    patch.object(old, "waitForFinished") as wait,
+                ):
+                    r.start(w.device)
+                    root = Path(r.folder.name)
+                    if action == "stop":
+                        r.stop_btn.click()
+                    elif action == "stop_all":
+                        w.stop_all()
+                    elif action == "switch":
+                        w.picker.setCurrentIndex(1)
+                    else:
+                        r.startup.timeout.emit()
+                        self.assertIn("FFmpeg failed", w.status.text())
+                    wait.assert_not_called()
+                    self.assertIsNone(r.folder)
+                    self.assertIn(old, r.retiring)
+                    r.start(w.device)
+                    if action == "timeout":
+                        old.errorOccurred.emit(QProcess.ProcessError.FailedToStart)
+                    else:
+                        kill.reset_mock()
+                        old.started.emit()
+                        kill.assert_called_once()
+                        old.finished.emit(1, QProcess.ExitStatus.CrashExit)
+                    launch.assert_not_called()
+                    self.assertNotIn(old, r.retiring)
+                    self.assertTrue(r.startup.isActive())
+                    new.started.emit()
+                    launch.assert_called_once()
+                    self.assertEqual(launch.call_args.args[0], w.device)
+                    self.finish_local_jobs()
+                    self.assertFalse(root.exists())
+                    self.assertTrue(Path(r.folder.name).exists())
+                    r.ended()
+
+    def test_missing_replay_executable_restores_controls_without_launch(self):
+        w = self.window
+        self.connect(b"demo device")
+        w.tools["ffmpeg"] = str(Path(self.config.name) / "missing-ffmpeg")
+        r = w.replay
+        with patch.object(w, "launch") as launch:
+            r.start(w.device)
+            for _ in range(100):
+                if not r.folder:
+                    break
+                QTest.qWait(10)
+            launch.assert_not_called()
+            self.assertIsNone(r.folder)
+            self.assertFalse(r.startup.isActive())
+            self.assertFalse(r.begin.isHidden())
+            self.assertTrue(r.quality.isEnabled())
+            self.assertIn("FFmpeg failed", w.status.text())
+
     def test_replay_cleanup_leaves_navigation_and_new_buffer_alone(self):
         w = self.window
         r = w.replay
@@ -860,6 +962,11 @@ class DesktopTests(unittest.TestCase):
             patch.object(w, "launch"),
         ):
             r.start(w.device)
+            for _ in range(100):
+                if r.process:
+                    break
+                QTest.qWait(10)
+            self.assertIsNotNone(r.process)
         root = Path(r.folder.name)
         r.ended()
         w.shutdown()
@@ -1990,6 +2097,7 @@ class DesktopTests(unittest.TestCase):
 
         with patch.object(w, "launch", side_effect=send_video):
             r.start(w.device)
+            until(lambda: r.process is not None)
         source = r.process
         self.assertIsNotNone(source, w.status.text())
         tmp = Path(r.folder.name)

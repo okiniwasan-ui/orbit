@@ -52,6 +52,9 @@ class Replay(QObject):
         self.exporting = False
         self.staging = None
         self.failure = ""
+        self.startup = QTimer(self)
+        self.startup.setSingleShot(True)
+        self.startup.timeout.connect(self.start_failed)
         self.timer = QTimer(w)
         self.timer.timeout.connect(self.progress)
         w.add_page("Replay", self.build)
@@ -179,12 +182,54 @@ class Replay(QObject):
             self.close()
             self.w.say(exc, True)
             return
-        self.writer = self.w.new_process()
-        self.writer.setWorkingDirectory(str(root))
-        self.writer.finished.connect(
-            lambda code, status, writer=self.writer: self.writer_exit(writer, code)
+        if self.quality.isChecked():
+            args.append("--no-downsize-on-error")
+        args.extend(
+            [
+                "--record=" + destination,
+                "--record-format=mkv",
+                "--video-codec-options=i-frame-interval=1",
+            ]
         )
-        self.writer.start(
+        writer = self.writer = self.w.new_process()
+        writer.setWorkingDirectory(str(root))
+        writer.finished.connect(lambda code, status: self.writer_exit(writer, code))
+
+        def ready():
+            if writer is not self.writer:
+                # A stop while Starting may precede creation of the OS process.
+                if writer in self.retiring:
+                    writer.kill()
+                return
+            self.startup.stop()
+            if self.w.closing or d != self.w.device:
+                self.close()
+                return
+            self.indicator.setText(f"{self.model} · Waiting for video…")
+            self.timer.start(750)
+            process = self.w.launch(d, "Replay", args, self.ended)
+            # A missing scrcpy executable can call ended() during launch.
+            if writer is self.writer:
+                self.process = process
+
+        def error(reason):
+            # FailedToStart does not emit finished, even after cancellation.
+            if reason == QProcess.ProcessError.FailedToStart:
+                if writer is self.writer:
+                    self.start_failed()
+                elif writer in self.retiring:
+                    self.writer_exit(writer, -1)
+
+        writer.started.connect(ready)
+        writer.errorOccurred.connect(error)
+        self.indicator.setText("Starting replay…")
+        self.begin.hide()
+        self.stop_btn.show()
+        self.stop_btn.setEnabled(True)
+        self.quality.setEnabled(False)
+        # On Windows started or errorOccurred can fire inside start().
+        self.startup.start(1500)
+        writer.start(
             self.w.tools["ffmpeg"],
             [
                 "-hide_banner",
@@ -214,29 +259,15 @@ class Replay(QObject):
                 "part%03d.mkv",
             ],
         )
-        if not self.writer.waitForStarted(1500):
+
+    def start_failed(self):
+        self.close()
+        self.w.say("FFmpeg failed to start.", True)
+
+    def cancel_start(self):
+        if self.startup.isActive():
             self.close()
-            self.w.say("FFmpeg failed to start.", True)
-            return
-        self.indicator.setText(f"{self.model} · Waiting for video…")
-        self.begin.hide()
-        self.stop_btn.show()
-        self.stop_btn.setEnabled(True)
-        self.timer.start(750)
-        self.quality.setEnabled(False)
-        if self.quality.isChecked():
-            args.append("--no-downsize-on-error")
-        self.process = self.w.launch(
-            d,
-            "Replay",
-            args
-            + [
-                "--record=" + destination,
-                "--record-format=mkv",
-                "--video-codec-options=i-frame-interval=1",
-            ],
-            self.ended,
-        )
+            self.w.say("Replay start cancelled.")
 
     def accept(self):
         # Windows: FFmpeg reads stdin because both programs normally open a pipe as clients.
@@ -346,7 +377,9 @@ class Replay(QObject):
         )
 
     def stop(self):
-        if self.process in self.w.sessions:
+        if self.startup.isActive():
+            self.cancel_start()
+        elif self.process in self.w.sessions:
             self.stop_btn.setEnabled(False)
             self.indicator.setText("Stopping replay…")
             self.w.stop(self.process)
@@ -359,6 +392,7 @@ class Replay(QObject):
             self.w.say(self.failure, True)
 
     def close(self):
+        self.startup.stop()
         self.timer.stop()
         self.save.setEnabled(False)
         self.stop_btn.hide()
@@ -380,17 +414,13 @@ class Replay(QObject):
             self.server = None
         writer, self.writer = self.writer, None
         folder, self.folder = self.folder, None
-        # A live writer can still hold files open. Its finished signal owns
-        # this specific buffer even if another replay starts immediately.
-        if writer and writer.state() == QProcess.ProcessState.Running:
+        # Retain the buffer until this writer exits or fails to start,
+        # even if another replay starts immediately.
+        if writer and writer.state() != QProcess.ProcessState.NotRunning:
             self.retiring[writer] = folder
             writer.kill()
         else:
             if writer:
-                # A startup timeout need not emit finished.
-                if writer.state() == QProcess.ProcessState.Starting:
-                    writer.kill()
-                    writer.waitForFinished(1500)
                 writer.deleteLater()
             self.remove_buffer(folder)
         if self.w.closing:
