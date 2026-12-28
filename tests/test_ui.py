@@ -697,6 +697,87 @@ class DesktopTests(unittest.TestCase):
         self.assertFalse(r.save.isEnabled())
         self.assertEqual(r.buffer.value(), 0)
 
+    def test_replay_cleanup_leaves_navigation_and_new_buffer_alone(self):
+        w = self.window
+        r = w.replay
+        w.go("Replay")
+        w.show()
+        self.app.processEvents()
+        old = r.folder = tempfile.TemporaryDirectory()
+        writer = r.writer = Mock()
+        writer.state.return_value = QProcess.ProcessState.Running
+        started, resume = Event(), Event()
+        threads = []
+        cleanup = old.cleanup
+
+        def delayed_cleanup():
+            threads.append(get_ident())
+            started.set()
+            resume.wait(5)
+            cleanup()
+
+        with patch.object(old, "cleanup", side_effect=delayed_cleanup):
+            try:
+                r.ended()
+                writer.kill.assert_called_once()
+                writer.waitForFinished.assert_not_called()
+                self.assertIn(writer, r.retiring)
+                self.assertFalse(started.is_set())
+                self.assertIsNone(r.folder)
+                self.assertTrue(r.begin.isVisible())
+                current = r.folder = tempfile.TemporaryDirectory()
+                part = Path(current.name, "part000.mkv")
+                part.write_bytes(b"new session")
+                r.writer_exit(writer, 1)
+                self.assertTrue(started.wait(3))
+                self.assertNotEqual(threads[0], get_ident())
+                w.nav["Capture"][1].click()
+                self.app.processEvents()
+                self.assertEqual(w.heading.text(), "Capture")
+                self.assertTrue(Path(old.name).exists())
+            finally:
+                resume.set()
+                self.assertTrue(w.storage.local_jobs.waitForDone(5000))
+        self.assertFalse(Path(old.name).exists())
+        self.assertFalse(r.retiring)
+        self.assertFalse(r.failure)
+        self.assertEqual(part.read_bytes(), b"new session")
+
+    def test_replay_cleanup_reports_files_left_on_disk(self):
+        w = self.window
+        folder = w.replay.folder = Mock()
+        folder.cleanup.side_effect = OSError("folder locked")
+        w.replay.close()
+        self.assertTrue(w.storage.local_jobs.waitForDone(5000))
+        self.app.processEvents()
+        self.assertIn("temporary replay files", w.status.text())
+        self.assertIn("folder locked", w.status.text())
+        self.assertEqual(w.status.objectName(), "error")
+
+    def test_shutdown_drains_stopping_replay_writer_and_deletes_buffer(self):
+        w = self.window
+        r = w.replay
+        self.connect(b"demo device")
+        w.tools["ffmpeg"] = sys.executable
+        # Stand in for FFmpeg with an idle child. No phone or desktop capture.
+        writer = w.new_process()
+        start = writer.start
+
+        def start_idle_child(*_):
+            start(sys.executable, ["-c", "import time; time.sleep(15)"])
+
+        with (
+            patch.object(w, "new_process", return_value=writer),
+            patch.object(writer, "start", side_effect=start_idle_child),
+            patch.object(w, "launch"),
+        ):
+            r.start(w.device)
+        root = Path(r.folder.name)
+        r.ended()
+        w.shutdown()
+        self.assertFalse(r.retiring)
+        self.assertFalse(root.exists())
+
     def test_live_filter_and_favorite_keep_package_identity(self):
         w = self.window
         self.connect(b"a device")
@@ -1855,6 +1936,7 @@ class DesktopTests(unittest.TestCase):
                 source.kill()
             source.wait(timeout=5)
             r.ended()
+            self.assertTrue(w.storage.local_jobs.waitForDone(5000))
         self.assertFalse(tmp.exists())
 
     def test_wireless(self):

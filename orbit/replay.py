@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 from uuid import uuid4
 
-from PyQt6.QtCore import QTimer
+from PyQt6.QtCore import QObject, QProcess, QTimer, pyqtSignal
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket
 from PyQt6.QtWidgets import QCheckBox, QProgressBar
 
@@ -37,9 +37,14 @@ def segments(manifest, seconds):
     return [r[0] for r in selected], rows[-1][2] - selected[0][1]
 
 
-class Replay:
+class Replay(QObject):
+    cleanup_failed = pyqtSignal(str)
+
     def __init__(self, w):
+        super().__init__(w)
         self.w = w
+        self.retiring = {}
+        self.cleanup_failed.connect(self.report_cleanup_error)
         self.folder = None
         self.process = None
         self.writer = None
@@ -270,6 +275,10 @@ class Replay:
             drain()
 
     def writer_exit(self, writer, code):
+        if writer in self.retiring:
+            self.remove_buffer(self.retiring.pop(writer))
+            writer.deleteLater()
+            return
         if writer is self.writer and code:
             error = bytes(writer.readAllStandardError()).decode(errors="replace").strip()
             self.failure = "Replay stopped: " + (error[-180:] or "FFmpeg failed.")
@@ -369,14 +378,38 @@ class Replay:
             self.server.close()
             self.server.deleteLater()
             self.server = None
-        if self.writer:
-            writer, self.writer = self.writer, None
+        writer, self.writer = self.writer, None
+        folder, self.folder = self.folder, None
+        # A live writer can still hold files open. Its finished signal owns
+        # this specific buffer even if another replay starts immediately.
+        if writer and writer.state() == QProcess.ProcessState.Running:
+            self.retiring[writer] = folder
             writer.kill()
-            writer.waitForFinished(1500)
-            writer.deleteLater()
-        if self.folder:
+        else:
+            if writer:
+                # A startup timeout need not emit finished.
+                if writer.state() == QProcess.ProcessState.Starting:
+                    writer.kill()
+                    writer.waitForFinished(1500)
+                writer.deleteLater()
+            self.remove_buffer(folder)
+        if self.w.closing:
+            # Shutdown drains local_jobs after this, before destroying Qt.
+            for pending in list(self.retiring):
+                pending.waitForFinished(1500)
+
+    def remove_buffer(self, folder):
+        if not folder:
+            return
+
+        def cleanup():
             try:
-                self.folder.cleanup()
+                folder.cleanup()
             except OSError as exc:
-                self.w.say(f"Could not remove temporary replay files: {exc}", True)
-            self.folder = None
+                self.cleanup_failed.emit(str(exc))
+
+        self.w.storage.local_jobs.start(cleanup)
+
+    def report_cleanup_error(self, error):
+        if not self.w.closing:
+            self.w.say(f"Could not remove temporary replay files: {error}", True)
