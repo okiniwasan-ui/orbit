@@ -9,6 +9,8 @@ The [desktop downloads](../README.md#download-orbit) include everything needed f
 
 **Pause** saves the current segment and stops the selected PC inputs. With PC studio, wait for the segment export to finish. **Resume** starts another segment with the original device and settings and restarts any inputs you confirmed. The timer excludes pauses. Choose **Stop & Save** while paused to finish without restarting capture. All three actions leave the mirror as you left it, open or closed.
 
+**Discard** on the toolbar or Capture page asks for confirmation. Confirming stops any active inputs and permanently deletes the current recording, its segments and its PC studio inputs and edits. The mirror stays open. Press Escape or **Cancel** to keep the recording.
+
 For multiple segments, Orbit uses FFmpeg to join them without another encode. Look in **Recordings** for the finished video (for example `orbit-recording-0001.mp4`) and the original segments (`-part001`, `-part002`, etc.). Keep enough free space for both. If FFmpeg is unavailable, the join fails, or you cancel the join, the segments stay in **Recordings**. Use **Show in folder** to find the result. Check motion, sync and sound before deleting any segments. Forced stops, rotation and disconnects can leave incomplete recordings, especially MP4.
 
 Changing Creator settings leaves your Mirror profile alone. Standard uses the Mirror settings and saves an MKV. Creator uses the Mirror codec, audio and applicable control settings, with its own quality controls.

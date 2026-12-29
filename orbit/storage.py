@@ -450,7 +450,15 @@ class Storage(QObject):
         self.cancel_export.hide()
         self.record_btn = self.w.needs_device("Record screen", self.record, True)
         row(box, self.state, None, self.recorder.show_btn)
-        row(box, None, self.cancel_export, self.recorder.pause, self.recorder.stop, self.record_btn)
+        row(
+            box,
+            None,
+            self.cancel_export,
+            self.recorder.discard,
+            self.recorder.pause,
+            self.recorder.stop,
+            self.record_btn,
+        )
         for key in ("mute", "screen", "readonly"):
             self.w.controls[key].toggled.connect(self.update_warning)
         self.update_warning()

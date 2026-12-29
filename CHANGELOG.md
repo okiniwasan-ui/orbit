@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Discard** on the floating timer and Capture page asks before deleting the current recording, including paused segments, PC inputs and edits.
+- Fixed a startup race that could leave recording active without a mirror. Orbit waits for Android to clean up scrcpy’s first server file before starting the preview and retries a failed server connection once.
 - **Record screen** replaces this phone’s existing Orbit mirrors with one live window. Pause, Resume and Stop & Save keep that window open. Closing the mirror leaves the recording running. Creator still lets you turn off Video preview.
 - **Capture** keeps your chosen save folder and adds `Screenshots` and `Recordings` inside it. New files use names such as `orbit-screenshot-0001.png` and `orbit-recording-0001.mkv`. Saved replays go into `Recordings` as `orbit-replay-0001.mkv`. Existing files stay in place.
 - **Replay** lets you switch pages or press **Stop replay** while FFmpeg starts. Changing phones or using **Stop all sessions** during startup cancels the pending mirror.

@@ -1711,6 +1711,175 @@ class DesktopTests(unittest.TestCase):
             self.assertFalse(w.storage.recorder.phase)
             launch.assert_not_called()
 
+    def test_preview_waits_for_android_cleanup_and_only_retries_failed_handshake(self):
+        w = self.window
+        self.connect(b"demo device")
+        w.tools.update(scrcpy="fake", adb="fake")
+        w.storage.folder = Path(self.config.name) / "android cleanup"
+        r = w.storage.recorder
+
+        def process():
+            proc = QProcess(w)
+            proc.start = Mock()
+            proc.terminate = Mock()
+            proc.readAllStandardOutput = Mock(return_value=b"")
+            return proc
+
+        with patch.object(w, "new_process", side_effect=process), patch.object(w, "job") as job:
+            w.storage.record_btn.click()
+            r.path.write_bytes(b"screen")
+            r.tick()
+            self.assertEqual(list(w.sessions), [r.session])
+            tool, args, done, _ = job.call_args.args
+            self.assertEqual(tool, "adb")
+            self.assertEqual(args[:3], ["-s", "demo", "shell"])
+            self.assertIn("/data/local/tmp/scrcpy-server.jar", args[3])
+            done(True, b"", "")
+            failed = next(reversed(w.sessions))
+            self.assertIsNot(failed, r.session)
+            failed.readAllStandardOutput.return_value = b"Aborted\nERROR: Server connection failed"
+            with patch("orbit.recorder.QTimer.singleShot") as retry:
+                failed.finished.emit(1, QProcess.ExitStatus.NormalExit)
+                retry.assert_called_once()
+                retry.call_args.args[1]()
+                mirror = next(reversed(w.sessions))
+                self.assertIsNot(mirror, r.session)
+                self.assertEqual(mirror.property("mirrorSerial"), "demo")
+                mirror.finished.emit(0, QProcess.ExitStatus.NormalExit)
+                retry.assert_called_once()
+            self.assertEqual(list(w.sessions), [r.session])
+            r.session.finished.emit(0, QProcess.ExitStatus.NormalExit)
+            self.assertFalse(r.phase)
+
+    def confirm_discard(self, button, accept):
+        observed = []
+
+        def answer():
+            prompt = self.app.activeModalWidget()
+            if isinstance(prompt, QMessageBox):
+                cancel = prompt.button(QMessageBox.StandardButton.Cancel)
+                observed.append((prompt.windowTitle(), prompt.defaultButton() is cancel))
+                if accept:
+                    next(b for b in prompt.buttons() if b.text() == "Discard").click()
+                else:
+                    prompt.reject()
+
+        QTimer.singleShot(0, answer)
+        button.click()
+        self.assertEqual(observed, [("Discard recording?", True)])
+
+    def test_discard_confirmation_covers_all_parts_but_keeps_mirror_and_other_files(self):
+        w = self.window
+        self.connect(b"demo device")
+        s = w.storage
+        s.folder = Path(self.config.name) / "discard"
+        r = s.recorder
+        with patch.object(w, "launch") as launch, patch.object(w, "mirror") as mirror:
+            s.record_btn.click()
+            r.path.write_bytes(b"first")
+            r.tick()
+            self.confirm_discard(r.floating_discard, False)
+            self.assertEqual(r.phase, "Recording")
+            launch.return_value.terminate.assert_not_called()
+            self.assertTrue(r.base.is_file())
+            r.pause.click()
+            launch.call_args.kwargs["on_result"](True)
+            r.pause.click()
+            r.path.write_bytes(b"second")
+            r.tick()
+            unrelated = r.base.with_suffix(".edited.mkv")
+            unrelated.write_bytes(b"keep")
+            self.confirm_discard(r.discard, True)
+            self.assertEqual(r.phase, "Discarding…")
+            self.assertTrue(r.path.is_file())
+            launch.call_args.kwargs["on_result"](True)
+            self.assertFalse(r.phase)
+            self.assertFalse(r.toolbar.isVisible())
+            self.assertTrue(s.record_btn.isEnabled())
+            self.assertEqual(list(unrelated.parent.iterdir()), [unrelated])
+            self.assertEqual(w.status.text(), "Recording discarded.")
+            self.assertIsNone(w.result_path)
+            mirror.assert_called_once()
+            mirror.return_value.terminate.assert_not_called()
+
+    def test_discard_paused_creator_removes_inputs_and_edits_but_keeps_replaced_file(self):
+        w = self.window
+        c = self.open_creator()
+        w.storage.folder = Path(self.config.name) / "discard studio"
+        r = w.storage.recorder
+        w.tools["ffmpeg"] = "fake"
+        c.studio.click()
+        c.voice.setText("default")
+        c.mic.click()
+        inputs, export = Mock(), Mock()
+        for proc in (inputs, export):
+            proc.readAllStandardError.return_value = b""
+        with (
+            patch(
+                "orbit.creator.QMessageBox.question", return_value=QMessageBox.StandardButton.Yes
+            ),
+            patch.object(w, "launch") as launch,
+            patch.object(w, "mirror"),
+            patch.object(w, "new_process", side_effect=[inputs, export]),
+        ):
+            w.storage.record_btn.click()
+            plan = c.plan
+            r.path.write_bytes(b"screen")
+            r.tick()
+            c.check_screen()
+            plan.inputs.write_bytes(b"studio")
+            r.pause.click()
+            inputs.finished.connect.call_args.args[0](0, QProcess.ExitStatus.NormalExit)
+            launch.call_args.kwargs["on_result"](True)
+            c.staged.write_bytes(b"edit")
+            export.finished.connect.call_args.args[0](0, QProcess.ExitStatus.NormalExit)
+            self.assertEqual(r.phase, "Paused")
+            self.confirm_discard(r.discard, False)
+            self.assertTrue(plan.edited.exists())
+            replacement = r.path.with_name("replacement.mkv")
+            replacement.write_bytes(b"mine")
+            replacement.replace(r.path)
+            self.confirm_discard(r.floating_discard, True)
+            self.assertEqual(r.path.read_bytes(), b"mine")
+            self.assertFalse(plan.edited.exists() or plan.inputs.exists())
+            self.assertIsNone(c.plan)
+            self.assertFalse(r.phase)
+            self.assertIn("Could not discard", w.status.text())
+
+    def test_discard_waits_for_live_input_and_does_not_start_export(self):
+        w = self.window
+        c = self.open_creator()
+        w.storage.folder = Path(self.config.name) / "active studio"
+        r = w.storage.recorder
+        w.tools["ffmpeg"] = "fake"
+        c.studio.click()
+        c.voice.setText("default")
+        c.mic.click()
+        inputs = Mock()
+        inputs.readAllStandardError.return_value = b""
+        with (
+            patch(
+                "orbit.creator.QMessageBox.question", return_value=QMessageBox.StandardButton.Yes
+            ),
+            patch.object(w, "launch") as launch,
+            patch.object(w, "mirror"),
+            patch.object(w, "new_process", return_value=inputs) as process,
+        ):
+            w.storage.record_btn.click()
+            plan = c.plan
+            r.path.write_bytes(b"screen")
+            r.tick()
+            c.check_screen()
+            plan.inputs.write_bytes(b"studio")
+            self.confirm_discard(r.floating_discard, True)
+            inputs.write.assert_called_once_with(b"q\n")
+            launch.call_args.kwargs["on_result"](True)
+            self.assertTrue(plan.path.is_file() and plan.inputs.is_file())
+            inputs.finished.connect.call_args.args[0](0, QProcess.ExitStatus.NormalExit)
+            process.assert_called_once()
+            self.assertFalse(r.phase)
+            self.assertFalse(plan.path.exists() or plan.inputs.exists() or plan.edited.exists())
+
     def test_late_screen_file_after_stop_all_cannot_open_a_mirror(self):
         w = self.window
         self.connect(b"demo device")

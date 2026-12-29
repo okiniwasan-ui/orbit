@@ -71,11 +71,13 @@ In **Capture**, click the save path to open the folder, take a PNG screenshot or
 
 New captures go into `Screenshots/orbit-screenshot-0001.png` and `Recordings/orbit-recording-0001.mkv` under your chosen folder. Each type has its own numbering. Click **Screenshots** or **Recordings** in Capture to open that subfolder.
 
-![Floating recording timer with Open folder, Pause and Stop & Save](docs/recording-controls.png)
+![Floating recording timer with Open folder, Discard, Pause and Stop & Save](docs/recording-controls.png)
 
 **Record screen** replaces the selected phone’s Orbit mirrors with one fresh window. That window stays live through Pause, Resume and Stop & Save. The preview uses an extra video stream. You can close it at any time to reduce load. **Closing the mirror leaves recording on.** Use **Stop & Save** to finish.
 
 **Pause** saves a segment and stops any PC inputs. **Resume** starts the next segment. **Stop & Save** joins the segments without re-encoding and keeps the originals. Closing the toolbar hides it; reopen it from **Capture** or **Sessions**. Choose **Show in folder** to find a saved file. **Activity** keeps the last 60 updates until you quit.
+
+**Discard** is available on the toolbar and in **Capture** while recording or paused. Confirm to permanently delete this recording, including its segments, PC inputs and edits. **Cancel** keeps the session going. Neither choice closes the mirror.
 
 ## Live widgets
 

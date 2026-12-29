@@ -1,12 +1,13 @@
 """Desktop recording controls shared by Standard and Creator."""
 
 import os
+import stat
 import tempfile
 import time
 from pathlib import Path
 
 from PyQt6.QtCore import QFile, QProcess, Qt, QTimer
-from PyQt6.QtWidgets import QDialog, QVBoxLayout
+from PyQt6.QtWidgets import QDialog, QMessageBox, QVBoxLayout
 
 from .recording import capture_args
 from .style import button, label
@@ -24,6 +25,7 @@ class Recorder:
         self.timer = QTimer(storage)
         self.timer.timeout.connect(self.tick)
         self.pause = button("Pause", self.toggle)
+        self.discard = button("Discard", self.ask_discard)
         self.stop = button("Stop && Save", self.save, True)
         self.show_btn = button("Show controls", self.show)
         self.toolbar = QDialog(None, Qt.WindowType.WindowStaysOnTopHint)
@@ -36,13 +38,20 @@ class Recorder:
         self.clock = label("", "subtitle")
         self.info = label("", "caption")
         self.floating_pause = button("Pause", self.toggle)
+        self.floating_discard = button("Discard", self.ask_discard)
         self.floating_stop = button("Stop && Save", self.save, True)
         self.floating_cancel = button("Cancel export", self.cancel_processing)
         self.folder = button("Open folder", lambda: storage.reveal(self.path.parent))
         row(layout, self.clock, None, self.folder)
         layout.addWidget(self.info)
-        row(layout, self.floating_pause, self.floating_stop, self.floating_cancel)
-        for control in (self.pause, self.stop, self.show_btn):
+        row(
+            layout,
+            self.floating_discard,
+            self.floating_pause,
+            self.floating_stop,
+            self.floating_cancel,
+        )
+        for control in (self.discard, self.pause, self.stop, self.show_btn):
             control.hide()
 
     def show(self):
@@ -61,6 +70,8 @@ class Recorder:
         self.options = self.w.options()
         self.preview = not creator or creator.plan.preview
         self.parts = []
+        self.outputs = {}
+        self.discarding = False
         self.elapsed = 0
         self.started = None
         self.pausing = False
@@ -134,6 +145,9 @@ class Recorder:
             control.setVisible(not processing)
             control.setText("Resume" if text == "Paused" else "Pause")
             control.setEnabled(text in ("Recording", "Paused"))
+        for control in (self.discard, self.floating_discard):
+            control.setVisible(not processing)
+            control.setEnabled(text in ("Recording", "Paused"))
         for control in (self.stop, self.floating_stop):
             control.setVisible(not processing)
             control.setEnabled(text in ("Recording", "Paused", "Starting…", "Replacing mirror…"))
@@ -147,14 +161,12 @@ class Recorder:
                 self.launch(self.base)
             return
         if self.phase == "Starting…" and self.path.is_file():
+            self.track_output(self.path, writing=True)
             self.started = time.monotonic()
             self.set_phase("Recording")
             self.w.say(f"Recording {self.device.model} · {self.path.name}")
-            # Give recording first use of the phone encoder. The preview is an
-            # ordinary mirror, opened only once even if the user later closes it.
-            # Only the recorder requests audio, to avoid competing audio routes.
             if self.preview and not self.parts:
-                self.w.mirror(self.device, dict(self.options, mute=True))
+                self.start_preview()
             return
         duration = self.elapsed
         if self.started is not None:
@@ -182,6 +194,51 @@ class Recorder:
         )
         self.info.setToolTip(str(self.path))
 
+    def start_preview(self):
+        # Both scrcpy clients push the same JAR. The recorder's Android cleanup
+        # process can still unlink it *after* the recording file appears. Wait
+        # for that unlink before the mirror pushes its own copy.
+        base = self.base
+
+        def current():
+            return (
+                self.base is base
+                and self.preview
+                and not self.w.closing
+                and (
+                    self.phase in ("Recording", "Starting…", "Pausing…", "Paused")
+                    or (self.pausing and self.phase in ("Finishing inputs…", "Exporting…"))
+                )
+            )
+
+        def launch(retry=True):
+            if not current():
+                return
+            self.w.mirror(
+                self.device,
+                dict(self.options, mute=True),
+                on_server_failure=lambda: failed(retry),
+            )
+
+        def failed(retry):
+            # Only retry a failed server handshake, never a window the user closed.
+            if not current():
+                return
+            if retry:
+                self.w.say("Mirror could not connect. Retrying the preview…")
+                QTimer.singleShot(600, lambda: launch(False))
+            else:
+                self.w.say("Mirror unavailable. Recording controls are still active.", True)
+
+        if not self.w.tools["adb"]:
+            launch()
+            return
+        wait = (
+            "i=0; while [ -e /data/local/tmp/scrcpy-server.jar ] && [ $i -lt 40 ]; "
+            "do sleep 0.05; i=$((i+1)); done"
+        )
+        self.w.job("adb", ["-s", self.device.serial, "shell", wait], lambda *_: launch(), 3500)
+
     def toggle(self):
         if self.phase == "Recording":
             self.pausing = True
@@ -198,6 +255,74 @@ class Recorder:
                 return
             self.launch(path)
 
+    def track_output(self, path, *, writing=False):
+        # Remember only files produced by this recording. Matching the numbered
+        # prefix would also catch unrelated files copied into the folder later.
+        try:
+            info = path.lstat()
+        except OSError:
+            return
+        previous = self.outputs.get(path)
+        if previous and not os.path.samestat(previous[0], info):
+            return
+        if stat.S_ISREG(info.st_mode):
+            self.outputs[path] = info, writing
+
+    def ask_discard(self):
+        if self.phase not in ("Recording", "Paused"):
+            return
+        base = self.base
+        prompt = QMessageBox(self.toolbar if self.toolbar.isVisible() else self.w)
+        prompt.setWindowTitle("Discard recording?")
+        prompt.setIcon(QMessageBox.Icon.Warning)
+        prompt.setText(f"Permanently delete {base.name} and all its segments?")
+        details = "This won’t close the mirror."
+        if self.creator and self.creator.plan.studio:
+            details = "This also deletes this recording’s PC inputs and edits. " + details
+        prompt.setInformativeText(details)
+        cancel = prompt.addButton(QMessageBox.StandardButton.Cancel)
+        discard = prompt.addButton("Discard", QMessageBox.ButtonRole.DestructiveRole)
+        prompt.setDefaultButton(cancel)
+        prompt.setEscapeButton(cancel)
+        prompt.exec()
+        confirmed = prompt.clickedButton() is discard
+        prompt.deleteLater()
+        # Device failure or shutdown can end a session inside the modal loop.
+        if not confirmed or self.base is not base or self.w.closing:
+            return
+        if self.phase == "Paused":
+            self.discard_files()
+        elif self.phase == "Recording":
+            self.discarding = True
+            self.request_end()
+
+    def discard_files(self):
+        # Called only after scrcpy and any PC input writer have exited.
+        failed = []
+        for path, saved in self.outputs.items():
+            if saved is None:
+                failed.append(path.name)
+                continue
+            original, writing = saved
+            try:
+                current = path.lstat()
+                if not os.path.samestat(original, current) or (
+                    not writing
+                    and (original.st_mtime_ns, original.st_size)
+                    != (current.st_mtime_ns, current.st_size)
+                ):
+                    failed.append(path.name)
+                    continue
+                path.unlink()
+            except FileNotFoundError:
+                continue
+            except OSError:
+                failed.append(path.name)
+        if failed:
+            self.finish(f"Could not discard {', '.join(failed)}. Check Recordings.", True)
+        else:
+            self.finish("Recording discarded.")
+
     def save(self):
         if self.phase == "Replacing mirror…":
             self.finish("Recording cancelled.")
@@ -210,7 +335,10 @@ class Recorder:
         proc = self.session
         if proc is None:
             return
-        self.set_phase("Pausing…" if self.pausing else "Saving…")
+        if self.discarding:
+            self.set_phase("Discarding…")
+        else:
+            self.set_phase("Pausing…" if self.pausing else "Saving…")
         self.w.say(self.phase)
         if self.creator:
             self.creator.end_inputs()
@@ -223,7 +351,7 @@ class Recorder:
 
         def slow():
             if self.session is proc:
-                self.w.say("Still waiting for scrcpy to finish saving the recording.", True)
+                self.w.say("Still waiting for scrcpy to stop recording.", True)
 
         QTimer.singleShot(6000, slow)
 
@@ -259,6 +387,9 @@ class Recorder:
         if self.creator:
             self.creator.screen_ended(ok)
             return
+        if self.discarding:
+            self.discard_files()
+            return
         try:
             saved = ok and self.path.stat().st_size > 0
         except OSError:
@@ -269,6 +400,9 @@ class Recorder:
             self.finish("Recording interrupted. Check the capture folder for partial files.", True)
 
     def part_saved(self, path):
+        self.track_output(self.path)
+        if path != self.path:
+            self.track_output(path)
         self.parts.append(path)
         if self.pausing and not self.w.closing:
             self.set_phase("Paused")
@@ -383,7 +517,7 @@ class Recorder:
             self.creator = None
         self.w.nav["Capture"][1].setText("Capture")
         self.w.setWindowTitle("Orbit")
-        for control in (self.pause, self.stop, self.show_btn, self.storage.state):
+        for control in (self.discard, self.pause, self.stop, self.show_btn, self.storage.state):
             control.hide()
         self.storage.mode.setEnabled(True)
         self.storage.change_btn.setEnabled(True)

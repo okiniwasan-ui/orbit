@@ -1,5 +1,6 @@
 """Opt-in Creator controls and a single, bounded recording lifecycle."""
 
+import os
 import sys
 import tempfile
 import time
@@ -291,6 +292,9 @@ class Creator(QWidget):
             self.watch.stop()
             if not self.inputs_label:
                 return
+            if os.path.lexists(self.plan.inputs):
+                self.input_error("The PC input file already exists.")
+                return
             self.started = time.monotonic()
             self.run(self.plan.input_args())
         elif time.monotonic() >= self.deadline:
@@ -325,6 +329,7 @@ class Creator(QWidget):
                             )
                             recorder.tick()
                     else:
+                        self.storage.recorder.track_output(self.plan.inputs, writing=True)
                         self.offset = max(0, time.monotonic() - self.started - elapsed)
 
         def finished(ok):
@@ -333,6 +338,14 @@ class Creator(QWidget):
             read()
             self.worker = None
             proc.deleteLater()
+            if not self.exporting:
+                recorder = self.storage.recorder
+                if ok or self.plan.inputs in recorder.outputs:
+                    recorder.track_output(self.plan.inputs)
+                elif os.path.lexists(self.plan.inputs):
+                    # The encoder failed before reporting progress. We cannot
+                    # distinguish a partial output from a file that blocked -n.
+                    recorder.outputs[self.plan.inputs] = None
             if self.exporting:
                 self.exporting = False
                 self.complete_export(ok, log)
@@ -403,7 +416,9 @@ class Creator(QWidget):
                 self.stop_worker()
 
     def finalize(self):
-        if not self.screen_ok or self.cancelled or self.w.closing:
+        if self.storage.recorder.discarding:
+            self.storage.recorder.discard_files()
+        elif not self.screen_ok or self.cancelled or self.w.closing:
             self.finish(
                 "Recording interrupted. Check the capture folder for incomplete files.", True
             )

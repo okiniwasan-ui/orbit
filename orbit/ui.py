@@ -603,9 +603,9 @@ class Orbit(QMainWindow):
             for k, w in self.controls.items()
         }
 
-    def mirror(self, device, options=None):
+    def mirror(self, device, options=None, *, on_server_failure=None):
         args = mirror_args(device, self.options() if options is None else options)
-        return self.launch(device, "Mirror", args, mirror=True)
+        return self.launch(device, "Mirror", args, mirror=True, on_server_failure=on_server_failure)
 
     def save_profile(self, device):
         self.profiles[device.serial] = self.options()
@@ -1048,7 +1048,17 @@ class Orbit(QMainWindow):
             if d and d.ready and self.heading.text() == "Files":
                 self.storage.reload(d)
 
-    def launch(self, device, title, args, on_end=None, *, on_result=None, mirror=False):
+    def launch(
+        self,
+        device,
+        title,
+        args,
+        on_end=None,
+        *,
+        on_result=None,
+        mirror=False,
+        on_server_failure=None,
+    ):
         if not self.tools["scrcpy"]:
             if on_result:
                 on_result(False)
@@ -1085,6 +1095,8 @@ class Orbit(QMainWindow):
                 )
             if code and not proc.property("stopping"):
                 self.say(log.decode(errors="replace").strip() or proc.errorString(), True)
+                if on_server_failure and b"Server connection failed" in log:
+                    on_server_failure()
             elif not on_result:
                 self.say(f"Ended: {name}")
             if on_end:
