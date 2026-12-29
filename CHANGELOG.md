@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Record screen** replaces this phone’s existing Orbit mirrors with one live window. Pause, Resume and Stop & Save keep that window open. Closing the mirror leaves the recording running. Creator still lets you turn off Video preview.
+- **Capture** keeps your chosen save folder and adds `Screenshots` and `Recordings` inside it. New files use names such as `orbit-screenshot-0001.png` and `orbit-recording-0001.mkv`. Saved replays go into `Recordings` as `orbit-replay-0001.mkv`. Existing files stay in place.
 - **Replay** lets you switch pages or press **Stop replay** while FFmpeg starts. Changing phones or using **Stop all sessions** during startup cancels the pending mirror.
 - **Files** sorts large folders in the background and identifies files and folders for screen readers. Switching phones discards pending results. Reloading a folder while choosing a save location cancels the download.
 - **Replay** clears temporary video in the background after the writer exits. You can switch pages or start another replay while the previous buffer is being removed.

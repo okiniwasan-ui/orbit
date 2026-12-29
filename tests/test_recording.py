@@ -28,7 +28,7 @@ class RecordingTests(unittest.TestCase):
                 "--video-bit-rate=120M",
                 "--video-codec=h265",
                 "--no-control",
-                "--no-video-playback",
+                "--no-window",
                 "--audio-dup",
                 "--no-audio-playback",
                 "--audio-codec=aac",

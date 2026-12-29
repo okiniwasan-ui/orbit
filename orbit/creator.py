@@ -201,17 +201,19 @@ class Creator(QWidget):
         if self.phone.isChecked():
             notes.append("Playback on the phone needs Android 13+.")
         if not self.preview.isChecked():
-            notes.append("Phone control and video preview off. Recording controls stay available.")
+            notes.append("Recording closes this phone’s mirrors. Phone control and preview off.")
+        else:
+            notes.append("Recording opens a fresh mirror. Closing the mirror won’t stop recording.")
         self.hint.setText(" ".join(notes))
 
-    def make_plan(self):
+    def make_plan(self, path):
         effects = self.studio.isChecked()
         mic = effects and self.mic.isChecked()
         cam = effects and self.camera.isChecked()
         if (mic and not self.voice.text().strip()) or (cam and not self.video.text().strip()):
             raise ValueError("Enter the name of each enabled PC input.")
         plan = Recording(
-            self.storage.output("." + self.format.currentText().lower()),
+            path,
             self.rate.value(),
             self.long_side.value(),
             self.fps.currentData(),
@@ -234,11 +236,11 @@ class Creator(QWidget):
             plan.input_args()
         return plan
 
-    def start(self, device):
+    def prepare(self, device, path):
         if self.plan:
             return
         try:
-            plan = self.make_plan()
+            plan = self.make_plan(path)
         except ValueError as exc:
             self.w.say(exc, True)
             return
@@ -273,9 +275,7 @@ class Creator(QWidget):
         self.plan = plan
         self.inputs_label = " + ".join(sources)
         self.setEnabled(False)
-        self.storage.recorder.start(
-            device, plan.path, plan.screen_args(device, self.w.options()), self
-        )
+        return True
 
     def prepare_part(self, path):
         self.plan = replace(self.plan, path=path)

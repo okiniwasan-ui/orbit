@@ -504,7 +504,7 @@ class DesktopTests(unittest.TestCase):
             args[2](False, b"", "out of space")
         self.assertFalse(partial.exists())
         self.assertFalse(partial.parent.exists())
-        self.assertFalse(list(w.storage.folder.glob("*-replay.mkv")))
+        self.assertFalse(list(w.storage.folder.glob("Recordings/orbit-replay-*.mkv")))
         self.assertFalse(r.exporting)
         r.writer = Mock()
         r.writer.state.return_value = QProcess.ProcessState.NotRunning
@@ -630,7 +630,8 @@ class DesktopTests(unittest.TestCase):
         self.app.processEvents()
         self.assertFalse(storage.shot_btn.isEnabled())
         self.assertTrue(w.status.text().startswith("Saved "))
-        target = Path(self.config.name) / "captures" / w.status.text()[6:]
+        target = Path(self.config.name) / "captures/Screenshots/orbit-screenshot-0001.png"
+        self.assertEqual(w.result_path, target)
         self.assertEqual(QImage(str(target)).pixelColor(0, 0), image.pixelColor(0, 0))
         self.connect(b"b device")
         self.assertTrue(storage.shot_btn.isEnabled())
@@ -649,7 +650,7 @@ class DesktopTests(unittest.TestCase):
                 self.assertTrue(storage.shot_btn.isEnabled())
                 self.assertEqual(storage.shot_btn.text(), "Screenshot")
                 self.assertEqual(w.status.text(), error or "Could not save the screenshot.")
-                self.assertEqual(list(storage.folder.iterdir()), [])
+                self.assertEqual(list((storage.folder / "Screenshots").iterdir()), [])
 
     def test_interrupted_png_write_discards_partial_output(self):
         path = Path(self.config.name) / "partial.png"
@@ -1390,7 +1391,7 @@ class DesktopTests(unittest.TestCase):
             args = launch.call_args.args[2]
             self.assertIn("--video-bit-rate=120M", args)
             self.assertIn("--max-fps=120", args)
-            self.assertIn("--no-video-playback", args)
+            self.assertIn("--no-window", args)
             self.assertTrue(args[-1].endswith(".mp4"))
             self.assertIsNone(creator.worker)
             self.assertFalse(w.storage.record_btn.isEnabled())
@@ -1399,6 +1400,8 @@ class DesktopTests(unittest.TestCase):
             self.assertFalse(w.storage.record_btn.isEnabled())
             self.assertEqual(w.options()["rate"], "8M")
             creator.plan.path.write_bytes(b"demo")
+            w.storage.recorder.tick()
+            launch.assert_called_once()
             launch.call_args.kwargs["on_result"](True)
         self.assertIsNone(creator.plan)
         self.assertTrue(w.storage.record_btn.isEnabled())
@@ -1453,11 +1456,11 @@ class DesktopTests(unittest.TestCase):
         c.voice.setText("default")
         c.mic.click()
         c.mix.click()
-        self.assertTrue(c.make_plan().mix)
+        self.assertTrue(c.make_plan(Path("test.mkv")).mix)
         c.mic.click()
         self.assertFalse(c.mix.isChecked())
         c.mic.click()
-        self.assertFalse(c.make_plan().mix)
+        self.assertFalse(c.make_plan(Path("test.mkv")).mix)
         c.mix.click()
         with patch(
             "orbit.creator.QMessageBox.question", return_value=QMessageBox.StandardButton.Yes
@@ -1467,7 +1470,7 @@ class DesktopTests(unittest.TestCase):
         self.assertIsNone(c.plan)  # Simulated scrcpy startup failure.
         self.assertFalse(c.mix.isChecked())
         c.mic.click()
-        self.assertFalse(c.make_plan().mix)
+        self.assertFalse(c.make_plan(Path("test.mkv")).mix)
         c.mix.click()
         c.camera.click()
         c.studio.click()
@@ -1580,7 +1583,7 @@ class DesktopTests(unittest.TestCase):
         s.folder = Path(self.config.name)
         r = s.recorder
         other = Mock()
-        with patch.object(w, "launch") as launch:
+        with patch.object(w, "launch") as launch, patch.object(w, "mirror") as preview:
             s.record_btn.click()
             s.record_btn.click()
             launch.assert_called_once()
@@ -1600,6 +1603,8 @@ class DesktopTests(unittest.TestCase):
             r.floating_pause.click()
             r.floating_pause.click()
             launch.return_value.terminate.assert_called_once()
+            preview.assert_called_once()
+            preview.return_value.terminate.assert_not_called()
             other.terminate.assert_not_called()
             w.sessions.clear()
             launch.call_args.kwargs["on_result"](True)
@@ -1617,7 +1622,127 @@ class DesktopTests(unittest.TestCase):
             self.assertFalse(s.record_btn.isEnabled())
             self.assertTrue(s.change_btn.isEnabled())
 
-    def test_pause_gracefully_closes_the_native_child_before_reporting_saved(self):
+    def test_recording_replaces_only_same_device_mirrors_and_preserves_manual_close(self):
+        w = self.window
+        self.connect(b"demo device model:Test\nother device model:Test")
+        w.tools["scrcpy"] = "fake"
+        s = w.storage
+        s.folder = Path(self.config.name)
+        r = s.recorder
+        w.controls["screen"].setChecked(True)
+        w.controls["pad"].setChecked(True)
+        w.controls["top"].setChecked(True)
+
+        def fake_process():
+            proc = QProcess(w)
+            proc.start = Mock()
+            proc.terminate = Mock()
+            proc.readAllStandardOutput = Mock(return_value=b"")
+            return proc
+
+        def ended(proc):
+            proc.finished.emit(0, QProcess.ExitStatus.NormalExit)
+
+        with patch.object(w, "new_process", side_effect=fake_process):
+            old = [w.mirror(w.device), w.mirror(w.device)]
+            other = w.mirror(w.devices[1])
+            app = w.launch(w.device, "Mirror", ["--new-display"])
+            replay = w.launch(w.device, "Replay", [])
+            widget = w.launch(w.device, "Live widget", [])
+            s.mode.setCurrentIndex(1)
+            s.creator.rate.setValue(120)
+            s.record_btn.click()
+            for proc in old:
+                proc.terminate.assert_called_once()
+            for proc in (other, app, replay, widget):
+                proc.terminate.assert_not_called()
+            ended(old[0])
+            r.tick()
+            self.assertIsNone(r.session)
+            ended(old[1])
+            w.controls["pad"].setChecked(False)
+            r.tick()
+            first = r.session
+            args = first.start.call_args.args[1]
+            self.assertIn("--no-window", args)
+            self.assertIn("--no-control", args)
+            self.assertIn("--video-bit-rate=120M", args)
+            self.assertNotIn("--no-audio", args)
+            r.path.write_bytes(b"clip")
+            r.tick()
+            mirror = next(reversed(w.sessions))
+            flags = mirror.start.call_args.args[1]
+            self.assertEqual(mirror.property("mirrorSerial"), w.device.serial)
+            self.assertIn("--no-audio", flags)
+            self.assertIn("--video-bit-rate=8M", flags)
+            self.assertFalse(any(flag.startswith("--record") for flag in flags))
+            for flag in ("--gamepad=uhid", "--always-on-top", "--turn-screen-off"):
+                self.assertIn(flag, flags)
+                self.assertNotIn(flag, args)
+            ended(mirror)
+            self.assertEqual(r.phase, "Recording")
+            first.terminate.assert_not_called()
+            r.pause.click()
+            ended(first)
+            r.pause.click()
+            r.path.write_bytes(b"next")
+            r.tick()
+            self.assertEqual(set(w.sessions), {other, app, replay, widget, r.session})
+            w.stop(r.session)
+            ended(r.session)
+            self.assertFalse(r.phase)
+            self.assertEqual(set(w.sessions), {other, app, replay, widget})
+            for proc in list(w.sessions):
+                ended(proc)
+
+    def test_stop_all_during_mirror_replacement_cancels_pending_recording(self):
+        w = self.window
+        self.connect(b"demo device")
+        w.storage.folder = Path(self.config.name)
+        proc = QProcess(w)
+        proc.setProperty("mirrorSerial", w.device.serial)
+        w.sessions[proc] = "Mirror"
+        with patch.object(w, "launch") as launch:
+            w.storage.record_btn.click()
+            self.assertTrue(w.storage.recorder.phase)
+            w.stop_all()
+            w.sessions.clear()
+            self.assertFalse(w.storage.recorder.timer.isActive())
+            self.assertFalse(w.storage.recorder.phase)
+            launch.assert_not_called()
+
+    def test_late_screen_file_after_stop_all_cannot_open_a_mirror(self):
+        w = self.window
+        self.connect(b"demo device")
+        w.storage.folder = Path(self.config.name) / "late"
+        r = w.storage.recorder
+        with patch.object(w, "launch") as launch:
+            w.storage.record_btn.click()
+            w.stop_all()
+            r.path.touch()
+            r.tick()
+            launch.assert_called_once()
+            launch.call_args.kwargs["on_result"](False)
+        self.assertFalse(r.phase)
+
+    def test_capture_folder_error_keeps_existing_files_and_mirror(self):
+        w = self.window
+        self.connect(b"demo device")
+        s = w.storage
+        s.folder = Path(self.config.name) / "blocked"
+        s.folder.mkdir()
+        for name in ("Recordings", "Screenshots"):
+            (s.folder / name).write_bytes(b"keep")
+        with patch.object(w, "launch") as launch, patch.object(w, "job") as job:
+            s.record_btn.click()
+            s.shot_btn.click()
+            launch.assert_not_called()
+            job.assert_not_called()
+        self.assertEqual(w.status.objectName(), "error")
+        self.assertFalse(s.recorder.phase)
+        self.assertTrue(all(p.read_bytes() == b"keep" for p in s.folder.iterdir()))
+
+    def test_pause_resume_and_save_keep_the_same_native_mirror_process(self):
         w = self.window
         self.connect(b"demo device")
         w.tools["scrcpy"] = sys.executable
@@ -1629,21 +1754,32 @@ class DesktopTests(unittest.TestCase):
         def start(device, name, args, **kw):
             return launch(device, name, [script, *args], **kw)
 
+        def wait_for(phase):
+            deadline = time.monotonic() + 8
+            while recorder.phase != phase and time.monotonic() < deadline:
+                QTest.qWait(30)
+            self.assertEqual(recorder.phase, phase, w.status.text())
+
         with patch.object(w, "launch", side_effect=start):
             w.storage.record_btn.click()
-            deadline = time.monotonic() + 8
-            while recorder.phase == "Starting…" and time.monotonic() < deadline:
-                QTest.qWait(30)
-            self.assertEqual(recorder.phase, "Recording", w.status.text())
+            wait_for("Recording")
+            mirror = next(p for p in w.sessions if p is not recorder.session)
+            self.assertTrue(mirror.waitForStarted(3000))
+            pid = mirror.processId()
             recorder.floating_pause.click()
-            deadline = time.monotonic() + 8
-            while recorder.phase == "Pausing…" and time.monotonic() < deadline:
-                QTest.qWait(30)
-            self.assertEqual(recorder.phase, "Paused", w.status.text())
+            wait_for("Paused")
             self.assertEqual(recorder.path.read_bytes(), b"finalized")
-            self.assertFalse(w.sessions)
+            self.assertEqual(list(w.sessions), [mirror])
+            recorder.pause.click()
+            wait_for("Recording")
+            self.assertEqual(set(w.sessions), {mirror, recorder.session})
             recorder.floating_stop.click()
-            self.assertEqual(w.result_path, recorder.path)
+            wait_for("")
+            self.assertEqual(recorder.path.read_bytes(), b"finalized")
+            self.assertEqual(list(w.sessions), [mirror])
+            self.assertEqual(mirror.processId(), pid)
+            mirror.kill()
+            self.assertTrue(mirror.waitForFinished(3000))
 
     def test_recording_missing_executable_clears_the_session_and_toolbar(self):
         w = self.window
@@ -1683,7 +1819,11 @@ class DesktopTests(unittest.TestCase):
         w.tools["ffmpeg"] = "simulated"
         w.storage.folder = Path(self.config.name)
         r = w.storage.recorder
-        with patch.object(w, "launch") as launch, patch.object(w, "job") as job:
+        with (
+            patch.object(w, "launch") as launch,
+            patch.object(w, "mirror"),
+            patch.object(w, "job") as job,
+        ):
             w.storage.record_btn.click()
             for i in (1, 2):
                 r.path.write_bytes(bytes([i]))
@@ -1714,7 +1854,11 @@ class DesktopTests(unittest.TestCase):
         r = w.storage.recorder
         for tool in ("simulated", None):
             w.tools["ffmpeg"] = tool
-            with patch.object(w, "launch") as launch, patch.object(w, "job") as job:
+            with (
+                patch.object(w, "launch") as launch,
+                patch.object(w, "mirror"),
+                patch.object(w, "job") as job,
+            ):
                 w.storage.record_btn.click()
                 for index in (0, 1):
                     r.path.write_bytes(b"clip")
@@ -1754,6 +1898,7 @@ class DesktopTests(unittest.TestCase):
                 "orbit.creator.QMessageBox.question", return_value=QMessageBox.StandardButton.Yes
             ),
             patch.object(w, "launch") as launch,
+            patch.object(w, "mirror"),
             patch.object(w, "new_process", side_effect=[inputs, export]),
         ):
             w.storage.record_btn.click()
@@ -1801,17 +1946,24 @@ class DesktopTests(unittest.TestCase):
     def test_setup_and_capture_paths_dispatch_to_the_current_destination(self):
         w = self.window
         root = Path(self.config.name)
-        destination = root / "Folder & <one>"
+        destination = root / "Folder & 'one'"
         with (
             patch("orbit.storage.QFileDialog.getExistingDirectory", return_value=str(destination)),
             patch.object(w.storage, "reveal") as show,
-            patch.object(w.storage, "ensure_folder", return_value=True),
         ):
             w.storage.change_btn.click()
             self.assertIn("&amp;", w.storage.location.text())
-            self.assertIn("&lt;one&gt;", w.storage.location.text())
+            self.assertIn("&#x27;one&#x27;", w.storage.location.text())
             w.storage.location.linkActivated.emit("show")
             show.assert_called_once_with(destination)
+            for link, folder in (
+                (w.storage.screenshots, "Screenshots"),
+                (w.storage.recordings, "Recordings"),
+            ):
+                link.linkActivated.emit("show")
+                show.assert_called_with(destination / folder)
+                self.assertTrue((destination / folder).is_dir())
+                self.assertIn(str(destination / folder), link.toolTip())
             w.tools["adb"] = str(root / "adb")
             w.show_path("adb")
             w.paths["adb"].linkActivated.emit("show")
@@ -1988,7 +2140,7 @@ class DesktopTests(unittest.TestCase):
             if mode:
                 s.creator.format.setCurrentText("MP4")
                 s.creator.preview.click()
-            with patch.object(w, "launch") as launch:
+            with patch.object(w, "launch") as launch, patch.object(w, "mirror") as preview:
                 s.record_btn.click()
                 for i, color in enumerate(("red", "blue")):
                     subprocess.run(
@@ -2023,7 +2175,14 @@ class DesktopTests(unittest.TestCase):
                 while r.phase and time.monotonic() < deadline:
                     QTest.qWait(30)
                 self.assertFalse(r.phase, w.status.text())
-                self.assertIn("-joined", w.result_path.name, w.status.text())
+                self.assertEqual(preview.call_count, 0 if mode else 1)
+                name = "orbit-recording-0002.mp4" if mode else "orbit-recording-0001.mkv"
+                self.assertEqual(w.result_path, s.folder / "Recordings" / name)
+                self.assertEqual(
+                    [p.name for p in r.parts],
+                    [name.replace(".", "-part001."), name.replace(".", "-part002.")],
+                )
+                self.assertTrue(all(p.is_file() for p in r.parts))
                 reader = imageio_ffmpeg.read_frames(str(w.result_path))
                 try:
                     info = next(reader)
@@ -2115,10 +2274,10 @@ class DesktopTests(unittest.TestCase):
             for index, length in enumerate((30, 60, 120)):
                 r.duration.setCurrentIndex(index)
                 r.progress()
-                before = set(w.storage.folder.glob("*-replay.mkv"))
+                before = set(w.storage.folder.glob("Recordings/orbit-replay-*.mkv"))
                 r.save.click()
                 until(lambda: not r.exporting)
-                clips = set(w.storage.folder.glob("*-replay.mkv")) - before
+                clips = set(w.storage.folder.glob("Recordings/orbit-replay-*.mkv")) - before
                 self.assertEqual(len(clips), 1, w.status.text())
                 reader = imageio_ffmpeg.read_frames(str(clips.pop()))
                 try:

@@ -603,8 +603,9 @@ class Orbit(QMainWindow):
             for k, w in self.controls.items()
         }
 
-    def mirror(self, device):
-        self.launch(device, "Mirror", mirror_args(device, self.options()))
+    def mirror(self, device, options=None):
+        args = mirror_args(device, self.options() if options is None else options)
+        return self.launch(device, "Mirror", args, mirror=True)
 
     def save_profile(self, device):
         self.profiles[device.serial] = self.options()
@@ -1047,7 +1048,7 @@ class Orbit(QMainWindow):
             if d and d.ready and self.heading.text() == "Files":
                 self.storage.reload(d)
 
-    def launch(self, device, title, args, on_end=None, *, on_result=None):
+    def launch(self, device, title, args, on_end=None, *, on_result=None, mirror=False):
         if not self.tools["scrcpy"]:
             if on_result:
                 on_result(False)
@@ -1056,6 +1057,10 @@ class Orbit(QMainWindow):
                 on_end()
             return
         proc = self.new_process()
+        # Session labels are for display only: phones can share a model and
+        # an Android app can itself be called "Mirror".
+        if mirror:
+            proc.setProperty("mirrorSerial", device.serial)
         name = f"{device.model}  ·  {title}"
         self.sessions[proc] = name
         self.update_sessions_button()
@@ -1097,7 +1102,14 @@ class Orbit(QMainWindow):
         self.say("Starting " + name)
         if self.software.isChecked():
             args = [*args, "--hwdec=disabled"]
-        proc.start(self.tools["scrcpy"], args)
+        if sys.platform == "win32" and "--no-window" in args:
+            worker = (
+                ["--record-worker"] if getattr(sys, "frozen", False) else ["-m", "orbit.win_record"]
+            )
+            proc.setProperty("recordWorker", True)
+            proc.start(sys.executable, [*worker, self.tools["scrcpy"], *args])
+        else:
+            proc.start(self.tools["scrcpy"], args)
         return proc
 
     def show_sessions(self):
@@ -1137,8 +1149,15 @@ class Orbit(QMainWindow):
     def terminate(self, proc):
         self.say("Stopping " + self.sessions[proc] + "…")
         proc.setProperty("stopping", True)
-        proc.terminate()
+        self.request_stop(proc)
         QTimer.singleShot(3000, lambda: proc in self.sessions and proc.kill())
+
+    @staticmethod
+    def request_stop(proc):
+        if proc.property("recordWorker") is True:
+            proc.closeWriteChannel()
+        else:
+            proc.terminate()
 
     def stop_all(self):
         self.replay.cancel_start()

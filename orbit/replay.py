@@ -14,6 +14,7 @@ from PyQt6.QtNetwork import QLocalServer, QLocalSocket
 from PyQt6.QtWidgets import QCheckBox, QProgressBar
 
 from .core import mirror_args
+from .media import reserve_capture
 from .style import button, divider, label
 
 
@@ -95,7 +96,12 @@ class Replay(QObject):
         self.duration.currentIndexChanged.connect(self.update_length)
         self.save = button("Save recent clip", self.export, True)
         self.save.setEnabled(False)
-        row(box, self.save, None, button("Open captures", self.w.storage.open_folder))
+        row(
+            box,
+            self.save,
+            None,
+            button("Open recordings", lambda: self.w.storage.open_folder("Recordings")),
+        )
         box.addWidget(
             label(
                 "Clips end at the last complete segment. A crash may leave temporary files on disk.",
@@ -319,15 +325,15 @@ class Replay(QObject):
             self.stop()
 
     def export(self):
-        if not self.folder or self.exporting or not self.w.storage.ensure_folder():
+        if not self.folder or self.exporting:
             return
         names, _ = self.read()
         if not names:
             self.w.say("Wait for a complete segment.", True)
             return
         manifest = Path(self.folder.name) / "snapshot.txt"
-        path = self.w.storage.output("-replay.mkv")
         try:
+            path, lock = reserve_capture(self.w.storage.folder, "replay", ".mkv")
             manifest.write_text("".join("file '" + name + "'\n" for name in names))
             self.staging = tempfile.TemporaryDirectory(prefix=".orbit-replay-", dir=path.parent)
         except OSError as exc:
@@ -352,6 +358,7 @@ class Replay(QObject):
                 self.w.say("Saved " + path.name, path=path)
             except OSError as exc:
                 self.w.say(exc, True)
+            lock.unlock()
             self.staging = None
             if not self.process:
                 self.close()

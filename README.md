@@ -69,7 +69,11 @@ Use **Files** to browse shared storage, drop one file into the current folder, o
 
 In **Capture**, click the save path to open the folder, take a PNG screenshot or choose **Record screen**. Standard uses the Mirror settings and saves MKV. [Creator](docs/creator.md) also offers MP4, custom quality and optional PC microphone and webcam inputs.
 
+New captures go into `Screenshots/orbit-screenshot-0001.png` and `Recordings/orbit-recording-0001.mkv` under your chosen folder. Each type has its own numbering. Click **Screenshots** or **Recordings** in Capture to open that subfolder.
+
 ![Floating recording timer with Open folder, Pause and Stop & Save](docs/recording-controls.png)
+
+**Record screen** replaces the selected phone’s Orbit mirrors with one fresh window. That window stays live through Pause, Resume and Stop & Save. The preview uses an extra video stream. You can close it at any time to reduce load. **Closing the mirror leaves recording on.** Use **Stop & Save** to finish.
 
 **Pause** saves a segment and stops any PC inputs. **Resume** starts the next segment. **Stop & Save** joins the segments without re-encoding and keeps the originals. Closing the toolbar hides it; reopen it from **Capture** or **Sessions**. Choose **Show in folder** to find a saved file. **Activity** keeps the last 60 updates until you quit.
 
@@ -81,7 +85,7 @@ In **Widgets**, get a preview, drag over a region, then choose **Pin live widget
 
 ## Instant replay
 
-In **Replay**, start a dedicated mirror. Choose a 30, 60 or 120 second target and press **Save recent clip** to copy the latest complete segments to the capture folder. Short sessions will yield shorter clips. Screen activity and keyframes affect the exact length and end time. Sound is off. FFmpeg remuxes H.264 without re-encoding it.
+In **Replay**, start a dedicated mirror. Choose a 30, 60 or 120 second target and press **Save recent clip** to copy the latest complete segments to `Recordings/orbit-replay-0001.mkv` or the next available number. Short sessions will yield shorter clips. Screen activity and keyframes affect the exact length and end time. Sound is off. FFmpeg remuxes H.264 without re-encoding it.
 
 Replay uses a private temporary directory and reuses 68 segment names, targeting two seconds each. This rolling window is independent of the clip length selector. Stopping the session removes unsaved segments on normal exit; a crash may leave `orbit-replay-*` files in your OS temp folder. Avoid mirroring sensitive content.
 

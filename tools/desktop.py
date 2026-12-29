@@ -91,6 +91,10 @@ def launch_shortcut(serial, package):
 if __name__ == "__main__":
     if sys.argv[1:] == ["--smoke-test"]:
         smoke()
+    elif os.name == "nt" and sys.argv[1:2] == ["--record-worker"]:
+        from orbit.win_record import run
+
+        raise SystemExit(run(sys.argv[2:]))
     elif sys.argv[1:2] == ["--launch-app"] and len(sys.argv) == 4:
         raise SystemExit(launch_shortcut(*sys.argv[2:]))
     else:

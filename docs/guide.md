@@ -54,7 +54,7 @@ Selected paths override the `ORBIT_ADB`, `ORBIT_SCRCPY` and `ORBIT_FFMPEG` envir
 | Wrong profile | Device profiles use the ADB identifier. USB, Wi-Fi and new Wi-Fi ports can have different identifiers for the same phone. Check the device and serial on Mirror. |
 | Black or stalled video | Start with H.264 at 1024, 30 fps and 2M. If recordings look fine but the window is blank, try **Setup → Use software video decoding** and reopen the mirror. Protected screens can be blank. Check `scrcpy --version` and `scrcpy --list-encoders`. |
 | Recording controls hidden | Click **Capture → Show controls** or open **Sessions**. Use **Stop & Save** to finalize the recording, including while paused. |
-| No joined video | Check **Activity** for the error. Open **Capture → Open folder** to find the segments. Ensure that FFmpeg is available in Setup and that the drive has room for an additional copy. |
+| No joined video | Check **Activity** for the error. Open **Capture → Recordings** to find the segments. Ensure that FFmpeg is available in Setup and that the drive has room for an additional copy. |
 | No audio | Audio requires Android 11+. Unlock Android 11 before connecting. Widgets and instant replay explicitly disable audio. |
 | Missing app or failed launch | The **Apps** page lists launchable apps reported by `scrcpy --list-apps`. Some devices restrict secondary displays, and some apps cannot run in a virtual display. Turn off view-only mode for app launches. |
 | Replay waiting | Use modern FFmpeg with Matroska, H.264 and the segment muxer. Animate the phone screen and wait for complete keyframes. Rotation or encoder resets can disrupt recordings. Avoid rotating during a clip. |
@@ -80,7 +80,13 @@ Use Command for Orbit shortcuts on macOS. Orbit shortcuts are local to the dashb
 
 Orbit uses Qt's native settings store under `OrbitAndroid/Orbit`. This stores selected tool paths, the last device ID, saved profiles and favorites, the capture folder and an optional wireless endpoint. Pairing codes go to ADB over standard input and are not saved in these preferences. Unchecking the retry box forgets the saved endpoint. ADB manages its own trust records independently.
 
-Screenshots, recordings and exported clips remain in your chosen folder, normally `Videos/Orbit` or `Movies/Orbit`. Delete them with your file manager. A desktop shortcut contains the device identifier and package. Replay keeps temporary, silent video segments under `orbit-replay-*` until you stop; if Orbit crashes, remove leftover directories after closing all sessions. A cropped window can show unrelated content if the phone changes screens. Turning the physical display off does not lock the device.
+**Capture → Change folder** sets the parent folder, normally `Videos/Orbit` or `Movies/Orbit`. Use the **Screenshots** and **Recordings** links to open its subfolders. Orbit leaves earlier files where they are.
+
+- `Screenshots/orbit-screenshot-0001.png` starts the screenshot sequence.
+- `Recordings/orbit-recording-0001.mkv` starts the recording sequence. Creator MP4 uses the same sequence. Segments, inputs and edits keep the recording number.
+- `Recordings/orbit-replay-0001.mkv` starts the replay sequence.
+
+Each sequence continues after the highest matching number in that folder. Delete files with your file manager. A desktop shortcut contains the device identifier and package. Replay keeps temporary, silent video segments under `orbit-replay-*` until you stop; if Orbit crashes, remove leftover directories after closing all sessions. A cropped window can show unrelated content if the phone changes screens. Turning the physical display off does not lock the device.
 
 ## Development
 

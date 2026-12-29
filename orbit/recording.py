@@ -17,6 +17,12 @@ ENCODERS = {
 }
 
 
+def capture_args(device, settings):
+    """Only the independent preview owns the window, input and display power."""
+    args = mirror_args(device, dict(settings, readonly=True, top=False))
+    return [*args, "--no-window"]
+
+
 @dataclass(frozen=True)
 class Recording:
     path: Path
@@ -56,12 +62,7 @@ class Recording:
 
     def screen_args(self, device, mirror):
         settings = dict(mirror, rate=f"{self.rate}M", size=self.size, fps=self.fps)
-        # A blind mirror must never accept input or turn off the playing screen.
-        if not self.preview:
-            settings["readonly"] = True
-        args = mirror_args(device, settings)
-        if not self.preview:
-            args.append("--no-video-playback")
+        args = capture_args(device, settings)
         if self.phone_sound and not settings.get("mute"):
             args.extend(["--audio-dup", "--no-audio-playback"])
         if self.path.suffix == ".mp4" and not settings.get("mute"):

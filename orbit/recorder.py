@@ -1,13 +1,14 @@
 """Desktop recording controls shared by Standard and Creator."""
 
-import sys
+import os
 import tempfile
 import time
 from pathlib import Path
 
-from PyQt6.QtCore import QProcess, Qt, QTimer
+from PyQt6.QtCore import QFile, QProcess, Qt, QTimer
 from PyQt6.QtWidgets import QDialog, QVBoxLayout
 
+from .recording import capture_args
 from .style import button, label
 
 
@@ -54,9 +55,11 @@ class Recorder:
             self.show_btn.show()
             self.w.say("Recording controls hidden. Reopen them from Capture.")
 
-    def start(self, device, path, args, creator=None):
-        self.device, self.base, self.creator = device, path, creator
-        self.args = [arg for arg in args if not arg.startswith("--record=")]
+    def start(self, device, path, lock, creator=None):
+        self.device, self.base, self.path, self.creator = device, path, path, creator
+        self.lock = lock
+        self.options = self.w.options()
+        self.preview = not creator or creator.plan.preview
         self.parts = []
         self.elapsed = 0
         self.started = None
@@ -67,7 +70,20 @@ class Recorder:
         self.pause.show()
         self.stop.show()
         self.w.nav["Capture"][1].setText("Capture  ●")
-        self.launch(path)
+        self.replacing = {
+            proc for proc in self.w.sessions if proc.property("mirrorSerial") == device.serial
+        }
+        if self.replacing:
+            # Let scrcpy release its encoder and restore the phone's screen
+            # before starting the capture. Keep Stop and Stop All responsive.
+            self.set_phase("Replacing mirror…")
+            self.storage.update_actions()
+            self.storage.update_warning()
+            self.timer.start(200)
+            for proc in self.replacing:
+                self.w.terminate(proc)
+        else:
+            self.launch(path)
         if self.phase:
             self.show()
             self.toolbar.adjustSize()
@@ -75,12 +91,20 @@ class Recorder:
             self.toolbar.move(area.right() - self.toolbar.width() - 24, area.top() + 48)
 
     def launch(self, path):
+        # Consent and mirror shutdown may have taken time. scrcpy would
+        # truncate a file that appeared while we were waiting.
+        if os.path.lexists(path):
+            self.finish(f"File already exists: {path.name}. Check the Recordings folder.", True)
+            return
         self.path = path
         self.pausing = False
         self.part_duration = 0
         self.progress = None
         if self.creator:
             self.creator.prepare_part(path)
+            args = self.creator.plan.screen_args(self.device, self.options)
+        else:
+            args = [*capture_args(self.device, self.options), f"--record={path}"]
         self.set_phase("Starting…")
         self.storage.update_actions()
         self.storage.update_warning()
@@ -88,7 +112,7 @@ class Recorder:
         session = self.w.launch(
             self.device,
             "Creator recording" if self.creator else "Recording",
-            [*self.args, f"--record={path}"],
+            args,
             on_result=self.ended,
         )
         # A missing executable can report FailedToStart inside QProcess.start().
@@ -112,14 +136,25 @@ class Recorder:
             control.setEnabled(text in ("Recording", "Paused"))
         for control in (self.stop, self.floating_stop):
             control.setVisible(not processing)
-            control.setEnabled(text in ("Recording", "Paused", "Starting…"))
+            control.setEnabled(text in ("Recording", "Paused", "Starting…", "Replacing mirror…"))
         self.tick()
 
     def tick(self):
+        if self.phase == "Replacing mirror…" and self.replacing.isdisjoint(self.w.sessions):
+            if self.w.closing or self.device != self.w.device:
+                self.finish("Recording cancelled. The selected device changed.")
+            else:
+                self.launch(self.base)
+            return
         if self.phase == "Starting…" and self.path.is_file():
             self.started = time.monotonic()
             self.set_phase("Recording")
             self.w.say(f"Recording {self.device.model} · {self.path.name}")
+            # Give recording first use of the phone encoder. The preview is an
+            # ordinary mirror, opened only once even if the user later closes it.
+            # Only the recorder requests audio, to avoid competing audio routes.
+            if self.preview and not self.parts:
+                self.w.mirror(self.device, dict(self.options, mute=True))
             return
         duration = self.elapsed
         if self.started is not None:
@@ -158,13 +193,15 @@ class Recorder:
             path = self.base.with_name(
                 f"{self.base.stem}-part{len(self.parts) + 1:03d}{self.base.suffix}"
             )
-            if path.exists():
+            if os.path.lexists(path):
                 self.w.say(f"File already exists: {path.name}. Stop and save first.", True)
                 return
             self.launch(path)
 
     def save(self):
-        if self.phase == "Paused":
+        if self.phase == "Replacing mirror…":
+            self.finish("Recording cancelled.")
+        elif self.phase == "Paused":
             self.save_parts()
         elif self.phase in ("Recording", "Starting…"):
             self.request_end()
@@ -177,26 +214,16 @@ class Recorder:
         self.w.say(self.phase)
         if self.creator:
             self.creator.end_inputs()
-        # SDL handles SIGTERM / WM_CLOSE and writes the container trailer. A
+        # SDL handles SIGTERM / Ctrl+C and writes the container trailer. A
         # forced kill or Creator.cancel() would discard the normal export path.
         if proc.state() == QProcess.ProcessState.Starting:
-            proc.started.connect(proc.terminate)
+            proc.started.connect(lambda: self.w.request_stop(proc))
         else:
-            proc.terminate()
-
-        if sys.platform == "win32":
-            # QProcess posts WM_CLOSE. A very early Stop can precede scrcpy's
-            # SDL window, even if the process and recording file already exist.
-            def retry_close():
-                if self.session is proc and proc.state() == QProcess.ProcessState.Running:
-                    proc.terminate()
-
-            for delay in (500, 1500, 3000, 6000, 12000):
-                QTimer.singleShot(delay, retry_close)
+            self.w.request_stop(proc)
 
         def slow():
             if self.session is proc:
-                self.w.say("Still waiting for scrcpy. Close the recording window to finish.", True)
+                self.w.say("Still waiting for scrcpy to finish saving the recording.", True)
 
         QTimer.singleShot(6000, slow)
 
@@ -210,8 +237,12 @@ class Recorder:
             self.creator.cancel()
 
     def abort(self):
+        # Stop All can arrive after scrcpy starts but before its first frame.
+        self.preview = False
         self.pausing = False
-        if self.phase == "Paused":
+        if self.phase == "Replacing mirror…":
+            self.finish("Recording cancelled.")
+        elif self.phase == "Paused":
             self.finish("Stopped. Saved segments are in the capture folder.", path=self.parts[-1])
         elif self.phase == "Joining…":
             self.cancel_processing()
@@ -264,7 +295,14 @@ class Recorder:
         # Keep originals for recovery, including when a device rotates or the
         # set of audio tracks changes between captures. Only generated names
         # go in the manifest; the user-selected directory may contain quotes.
-        target = first.with_name(first.stem + "-joined" + first.suffix)
+        # Keep the numbered name for the finished video. QFile.rename refuses
+        # to overwrite a part the user already has in the folder.
+        target = first
+        part = first.with_name(first.name.replace(self.base.stem, self.base.stem + "-part001", 1))
+        if not QFile.rename(str(first), str(part)):
+            self.finish("Cannot rename the first segment. Original parts kept.", True, first)
+            return
+        first = self.parts[0] = part
         self.set_phase("Joining…")
         self.w.say(f"Joining {len(self.parts)} recording segments…")
         try:
@@ -336,6 +374,7 @@ class Recorder:
 
     def finish(self, message, error=False, path=None):
         self.phase = ""
+        self.lock = None
         self.storage.cancel_export.hide()
         self.timer.stop()
         self.toolbar.hide()

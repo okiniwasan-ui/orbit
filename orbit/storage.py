@@ -5,7 +5,6 @@ import shlex
 import shutil
 import sys
 import tempfile
-from datetime import datetime
 from pathlib import Path, PurePosixPath
 
 from PyQt6.QtCore import (
@@ -24,7 +23,7 @@ from PyQt6.QtCore import (
 from PyQt6.QtGui import QDesktopServices, QImageReader
 from PyQt6.QtWidgets import QFileDialog, QListView, QMessageBox, QProgressBar
 
-from .core import mirror_args
+from .media import reserve_capture
 from .recorder import Recorder
 from .style import PathLink, WheelScroll, button, glyph, label, list_hint
 
@@ -77,7 +76,9 @@ class FileList(QStringListModel):
         if not index.isValid():
             return Qt.ItemFlag.NoItemFlags
         return (
-            Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemNeverHasChildren
+            Qt.ItemFlag.ItemIsEnabled
+            | Qt.ItemFlag.ItemIsSelectable
+            | Qt.ItemFlag.ItemNeverHasChildren
         )
 
     def data(self, index, role=Qt.ItemDataRole.DisplayRole):
@@ -152,6 +153,8 @@ def save_screenshot(data, path):
     png = QByteArray()
     output = QDataStream(png, QIODevice.OpenModeFlag.WriteOnly)
     if not image.save(output.device(), "PNG"):
+        return False
+    if os.path.lexists(path):
         return False
     target = QSaveFile(str(path))
     return (
@@ -430,7 +433,8 @@ class Storage(QObject):
         self.mode.currentIndexChanged.connect(self.change_mode)
         row(box, label("Screen recording", "subtitle"), None, self.mode)
         self.standard = label(
-            "Uses Mirror settings. Use the desktop controls to pause or save the MKV.",
+            "Saves MKV with Mirror settings. Recording replaces this phone’s mirrors. "
+            "Closing the new mirror won’t stop recording.",
             "caption",
             True,
         )
@@ -454,13 +458,15 @@ class Storage(QObject):
         self.shot_btn.setIcon(glyph("Capture"))
         row(
             card(layout),
-            label("Save the main display as a PNG.", "caption", True),
+            label("Save the main display as a PNG in Screenshots.", "caption", True),
             None,
             self.shot_btn,
         ).setStretch(0, 1)
         box = card(layout)
         self.location = PathLink(self.open_folder)
-        self.location.display(self.folder, self.folder)
+        self.screenshots = PathLink(lambda: self.open_folder("Screenshots"))
+        self.recordings = PathLink(lambda: self.open_folder("Recordings"))
+        self.update_locations()
         self.change_btn = button("Change folder", self.choose_folder)
         row(
             box,
@@ -470,6 +476,7 @@ class Storage(QObject):
             button("Open folder", self.open_folder),
         )
         box.addWidget(self.location)
+        row(box, label("Subfolders", "caption"), self.screenshots, self.recordings, None)
         layout.addStretch()
 
     def change_mode(self, index):
@@ -511,27 +518,29 @@ class Storage(QObject):
         control.setFocus()
         self.w.stack.currentWidget().ensureWidgetVisible(control)
 
+    def update_locations(self):
+        self.location.display(self.folder, self.folder)
+        self.screenshots.display("Screenshots", self.folder / "Screenshots")
+        self.recordings.display("Recordings", self.folder / "Recordings")
+
     def choose_folder(self):
         path = QFileDialog.getExistingDirectory(self.w, "Capture folder", str(self.folder))
         if path:
             self.folder = Path(path)
-            self.location.display(path, path)
+            self.update_locations()
             self.w.settings.setValue("captures", path)
             self.w.say(f"New captures will be saved to {path}.")
         else:
             self.w.say("Capture folder unchanged.")
 
-    def ensure_folder(self):
+    def open_folder(self, subfolder=""):
+        path = self.folder / subfolder
         try:
-            self.folder.mkdir(parents=True, exist_ok=True)
-            return True
+            path.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
             self.w.say(exc, True)
-            return False
-
-    def open_folder(self):
-        if self.ensure_folder():
-            self.reveal(self.folder)
+            return
+        self.reveal(path)
 
     def explorer_result(self, path, ok):
         self.opening = False
@@ -617,10 +626,8 @@ class Storage(QObject):
         self.opening = True
         self.w.job(program, args, opened, 6000)
 
-    def output(self, suffix):
-        return self.folder / (datetime.now().strftime("Orbit-%Y%m%d-%H%M%S-%f") + suffix)
-
     def finish_shot(self, message, error):
+        self.shot_lock = None
         self.shot_pending = False
         if not self.w.closing:
             self.shot_btn.setText("Screenshot")
@@ -628,9 +635,14 @@ class Storage(QObject):
             self.w.say(message, error, path=None if error else self.shot_path)
 
     def shot(self, d):
-        if self.shot_pending or not self.ensure_folder():
+        if self.shot_pending:
             return
-        path = self.shot_path = self.output(".png")
+        try:
+            path, self.shot_lock = reserve_capture(self.folder, "screenshot", ".png")
+        except OSError as exc:
+            self.w.say(exc, True)
+            return
+        self.shot_path = path
         self.shot_pending = True
         self.shot_btn.setText("Capturing…")
         self.update_actions()
@@ -653,9 +665,15 @@ class Storage(QObject):
         self.w.job("adb", ["-s", d.serial, "exec-out", "screencap", "-p"], done)
 
     def record(self, d):
-        if not self.recorder.phase and self.ensure_folder():
-            if self.mode.currentIndex():
-                self.creator.start(d)
-                return
-            path = self.output(".mkv")
-            self.recorder.start(d, path, mirror_args(d, self.w.options()))
+        if self.recorder.phase:
+            return
+        creator = self.creator if self.mode.currentIndex() else None
+        suffix = "." + creator.format.currentText().lower() if creator else ".mkv"
+        try:
+            path, lock = reserve_capture(self.folder, "recording", suffix)
+        except OSError as exc:
+            self.w.say(exc, True)
+            return
+        if creator and not creator.prepare(d, path):
+            return
+        self.recorder.start(d, path, lock, creator)
