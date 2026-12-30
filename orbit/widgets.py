@@ -3,7 +3,7 @@
 import re
 
 from PyQt6.QtCore import QObject, QRect, QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QImage, QPixmap
+from PyQt6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QRubberBand, QStyle, QVBoxLayout
 
 from .core import mirror_args
@@ -32,6 +32,8 @@ def crop_spec(x, y, width, height, rotated):
 
 
 class Selection(QLabel):
+    instructions = "Space selects the center. Arrows move. Shift+arrows resize. Esc clears."
+
     def __init__(self, changed):
         super().__init__()
         self.changed = changed
@@ -47,21 +49,74 @@ class Selection(QLabel):
         self.origin = None
         self.band.hide()
         self.source_size = source_size
+        self.setAccessibleDescription(self.instructions)
         if view is None:
+            self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             self.clear()
             self.setText("Preview appears here")
             return
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setPixmap(QPixmap.fromImage(view))
         # Match QLabel's centering even when the thumbnail has an odd dimension.
         self.area = QStyle.alignedRect(
             self.layoutDirection(), self.alignment(), view.size(), self.contentsRect()
         )
 
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.hasFocus():
+            # Draw inside the frame without shifting the thumbnail's coordinates.
+            painter = QPainter(self)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(QPen(QColor("#b4b9ff"), 2))
+            painter.drawRoundedRect(self.rect().adjusted(1, 1, -1, -1), 13, 13)
+            painter.end()
+
+    def keyPressEvent(self, event):
+        if not self.source_size or self.origin is not None:
+            return super().keyPressEvent(event)
+        key = event.key()
+        if key == Qt.Key.Key_Escape:
+            self.clear_region()
+            return
+        area = self.area
+        if key == Qt.Key.Key_Space:
+            rect = QRect(0, 0, max(1, area.width() // 2), max(1, area.height() // 2))
+            rect.moveCenter(area.center())
+        else:
+            step = 8 if event.modifiers() & Qt.KeyboardModifier.ControlModifier else 1
+            delta = {
+                Qt.Key.Key_Left: (-step, 0),
+                Qt.Key.Key_Right: (step, 0),
+                Qt.Key.Key_Up: (0, -step),
+                Qt.Key.Key_Down: (0, step),
+            }.get(key)
+            if delta is None or self.band.isHidden():
+                return super().keyPressEvent(event)
+            dx, dy = delta
+            rect = self.band.geometry()
+            if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+                rect.setRight(max(rect.left(), min(area.right(), rect.right() + dx)))
+                rect.setBottom(max(rect.top(), min(area.bottom(), rect.bottom() + dy)))
+            else:
+                dx = max(area.left() - rect.left(), min(dx, area.right() - rect.right()))
+                dy = max(area.top() - rect.top(), min(dy, area.bottom() - rect.bottom()))
+                rect.translate(dx, dy)
+            if rect == self.band.geometry():
+                return
+        self.band.setGeometry(rect)
+        self.band.show()
+        self.commit_region()
+
+    def clear_region(self):
+        self.band.hide()
+        self.setAccessibleDescription(self.instructions)
+        self.changed(None)
+
     def mousePressEvent(self, event):
         if self.source_size and self.area.contains(event.pos()):
             self.origin = event.pos()
-            self.band.hide()
-            self.changed(None)
+            self.clear_region()
 
     def mouseMoveEvent(self, event):
         if self.origin is not None:
@@ -75,6 +130,9 @@ class Selection(QLabel):
             return
         self.mouseMoveEvent(event)
         self.origin = None
+        self.commit_region()
+
+    def commit_region(self):
         rect = self.band.geometry().translated(-self.area.topLeft())
         x, width = source_span(
             rect.x(), rect.width(), self.source_size.width(), self.area.width()
@@ -101,8 +159,6 @@ class Widgets(QObject):
 
         line = QHBoxLayout()
         card(layout).addLayout(line)
-        self.preview = Selection(self.selection)
-        line.addWidget(self.preview)
         line.addSpacing(16)
         controls = QVBoxLayout()
         controls.setSpacing(15)
@@ -110,14 +166,19 @@ class Widgets(QObject):
         controls.addStretch()
         controls.addWidget(
             label(
-                "Open a timer or controls on your phone. Get a preview, then drag over the area to keep on top.",
+                "Open a timer or controls on your phone, then get a preview.",
                 "caption",
                 True,
             )
         )
         self.preview_btn = self.w.needs_device("Get preview", self.capture)
         controls.addWidget(self.preview_btn)
+        # Keep the preview on the left, between Get preview and Pin in tab order.
+        self.preview = Selection(self.selection)
+        line.insertWidget(0, self.preview)
         controls.addWidget(divider())
+        self.help = label("Drag to select an area. " + Selection.instructions, "caption", True)
+        controls.addWidget(self.help)
         self.details = label("", "kicker", True)
         controls.addWidget(self.details)
         self.pin_btn = self.w.needs_device("Pin live widget", self.pin, True)
@@ -135,22 +196,28 @@ class Widgets(QObject):
     def reset(self):
         self.generation += 1
         self.loading = False
+        self.help.hide()
         self.preview.load(None)
         self.selection(None)
 
     def selection(self, rect):
         self.spec = None
-        self.details.setText("No region selected")
+        message = "No region selected"
         if rect:
             try:
                 self.spec = crop_spec(*rect, self.rotated)
-                w, h = self.spec.split(":")[:2]
+                w, h, x, y = self.spec.split(":")
                 if self.rotated:
-                    w, h = h, w
-                self.details.setText(f"{w} × {h} pixels selected")
+                    w, h, x, y = h, w, y, x
+                message = f"{w} × {h} pixels selected"
+                description = f"Selection at {x}, {y}, width {w}, height {h} pixels."
             except ValueError as exc:
-                self.details.setText(str(exc))
+                description = message = str(exc)
+            self.preview.setAccessibleDescription(f"{description} {Selection.instructions}")
 
+        # Moving the same-sized region shouldn't relayout the controls.
+        if self.details.text() != message:
+            self.details.setText(message)
         self.update_pin()
 
     def update_pin(self):
@@ -182,11 +249,15 @@ class Widgets(QObject):
         self.loading = False
         self.update_pin()
         if view.isNull():
+            if self.preview.hasFocus():
+                self.preview_btn.setFocus()
+            self.preview.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             self.details.setText("Preview unavailable. Try again.")
             self.w.say(error or "Could not load preview.", True)
             return
         self.preview.load(view, size)
-        self.details.setText("Drag to select an area.")
+        self.help.show()
+        self.details.setText("No region selected")
         self.w.say(f"Preview ready · {size.width()} × {size.height()} pixels.")
 
     def capture(self, d):
@@ -195,6 +266,10 @@ class Widgets(QObject):
         self.reset()
         token = self.generation
         self.loading = True
+        # Move focus before disabling the button, never on a late success.
+        if self.preview_btn.hasFocus():
+            self.preview.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+            self.preview.setFocus()
         self.update_pin()
         self.details.setText("Reading display orientation…")
 

@@ -74,6 +74,8 @@ Selected paths override the `ORBIT_ADB`, `ORBIT_SCRCPY` and `ORBIT_FFMPEG` envir
 
 Use Command for Orbit shortcuts on macOS. Orbit shortcuts are local to the dashboard. See [scrcpy controls](https://github.com/Genymobile/scrcpy/blob/master/doc/shortcuts.md) for other mirror shortcuts.
 
+**Widget selection (unreleased, main branch only).** In Widgets, activate **Get preview**. With the preview focused, press Space to select the center or drag a box. Arrows move the box one preview pixel. Shift+arrows adjust its right or bottom edge. Hold Ctrl (Command on Mac) for eight-pixel steps. Esc clears the box. Check the displayed crop size, then press Tab and Space to pin. The v1.2.0 installer uses mouse selection.
+
 ## Local data
 
 **Activity** shows the last 60 updates, errors and saved locations in memory. Select an entry with a saved file and choose **Show in folder**. Orbit asks Explorer, Finder or the Linux file manager to select the file or opens its parent directory if selection is unsupported. Click the **Save to** path in Capture to open the current folder. Setup paths also open the file manager. These actions leave system file associations unchanged.

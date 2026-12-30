@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Widgets** lets you select and pin a region by keyboard or fine-tune a mouse selection. In the preview, press Space to select the center, arrows to move, Shift+arrows to resize, or Esc to clear. Tab to **Pin live widget** when ready.
 - **Discard** on the floating timer and Capture page asks before deleting the current recording, including paused segments, PC inputs and edits.
 - Fixed a startup race that could leave recording active without a mirror. Orbit waits for Android to clean up scrcpy’s first server file before starting the preview and retries a failed server connection once.
 - **Record screen** replaces this phone’s existing Orbit mirrors with one live window. Pause, Resume and Stop & Save keep that window open. Closing the mirror leaves the recording running. Creator still lets you turn off Video preview.

@@ -253,6 +253,63 @@ class DesktopTests(unittest.TestCase):
         self.assertIsNone(preview.source_size)
         self.assertFalse(widget.pin_btn.isEnabled())
 
+    def test_widget_keyboard_selection_pin_and_reset(self):
+        w = self.window
+        self.connect(b"demo device")
+        w.go("Widgets")
+        w.show()
+        self.app.processEvents()
+        widget = w.widgets
+        p = widget.preview
+        widget.preview_btn.setFocus()
+        self.request_preview(self.preview_png(1280, 720), orientation=1)
+        self.finish_local_jobs()
+        self.assertIs(w.focusWidget(), p)
+        self.assertFalse(widget.pin_btn.isEnabled())
+        QTest.keyClick(p, Qt.Key.Key_Space)
+        self.assertEqual(widget.spec, "360:640:180:320")
+        QTest.keyClick(p, Qt.Key.Key_Right)
+        QTest.keyClick(p, Qt.Key.Key_Up, Qt.KeyboardModifier.ShiftModifier)
+        self.assertEqual(widget.spec, "356:640:180:324")
+        self.assertIn("324", p.accessibleDescription())
+        QTest.keyClick(p, Qt.Key.Key_Tab)
+        self.assertIs(w.focusWidget(), widget.pin_btn)
+        with patch.object(w, "launch") as launch:
+            QTest.keyClick(widget.pin_btn, Qt.Key.Key_Space)
+        self.assertIn("--crop=356:640:180:324", launch.call_args.args[2])
+        QTest.keyClick(widget.pin_btn, Qt.Key.Key_Backtab)
+        self.assertIs(w.focusWidget(), p)
+        QTest.keyClick(p, Qt.Key.Key_Escape)
+        self.assertTrue(p.band.isHidden())
+        self.assertFalse(widget.pin_btn.isEnabled())
+        QTest.keyClick(p, Qt.Key.Key_Space)
+        self.connect(b"other device")
+        QTest.keyClick(p, Qt.Key.Key_Space)
+        self.assertIsNone(widget.spec)
+        self.assertFalse(widget.pin_btn.isEnabled())
+        self.assertNotIn("324", p.accessibleDescription())
+
+    def test_widget_keyboard_trims_mouse_selection_without_crossing_preview(self):
+        w = self.window
+        self.connect(b"demo device")
+        w.go("Widgets")
+        w.show()
+        self.app.processEvents()
+        self.request_preview(self.preview_png(820, 1640))
+        self.finish_local_jobs()
+        p = w.widgets.preview
+        start = p.area.bottomRight() - QPoint(15, 15)
+        QTest.mousePress(p, Qt.MouseButton.LeftButton, pos=start)
+        QTest.mouseRelease(p, Qt.MouseButton.LeftButton, pos=p.area.bottomRight())
+        QTest.keyClick(p, Qt.Key.Key_Right)
+        QTest.keyClick(p, Qt.Key.Key_Down, Qt.KeyboardModifier.ShiftModifier)
+        self.assertEqual(w.widgets.spec, "64:64:756:1576")
+        QTest.keyClick(p, Qt.Key.Key_Left, Qt.KeyboardModifier.ShiftModifier)
+        self.assertFalse(w.widgets.pin_btn.isEnabled())
+        QTest.keyClick(p, Qt.Key.Key_Right, Qt.KeyboardModifier.ShiftModifier)
+        QTest.keyClick(p, Qt.Key.Key_Left, Qt.KeyboardModifier.ControlModifier)
+        self.assertEqual(w.widgets.spec, "64:64:724:1576")
+
     def test_widget_crop_stays_inside_fractional_edges_of_centered_thumbnail(self):
         w = self.window
         self.connect(b"demo device")
@@ -307,10 +364,15 @@ class DesktopTests(unittest.TestCase):
     def test_invalid_widget_preview_can_be_retried(self):
         w = self.window
         self.connect(b"demo device")
+        w.go("Widgets")
+        w.show()
+        self.app.processEvents()
+        w.widgets.preview_btn.setFocus()
         self.request_preview(b"bad screenshot")
         self.finish_local_jobs()
         self.assertIn("unavailable", w.widgets.details.text())
         self.assertTrue(w.widgets.preview_btn.isEnabled())
+        self.assertIs(w.focusWidget(), w.widgets.preview_btn)
         self.request_preview(self.preview_png(720, 1280))
         self.finish_local_jobs()
         self.assertEqual(w.widgets.preview.source_size, QSize(720, 1280))
