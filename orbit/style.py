@@ -292,6 +292,8 @@ class WheelScroll(QObject):
         self.motion.setDuration(140)
         self.motion.setEasingCurve(QEasingCurve.Type.OutCubic)
         self.bar.sliderPressed.connect(self.motion.stop)
+        # Page clicks and wheel input on the bar bypass the viewport filter.
+        self.bar.actionTriggered.connect(self.motion.stop)
         self.bar.rangeChanged.connect(self.motion.stop)
         view.setVerticalScrollMode(view.ScrollMode.ScrollPerPixel)
         view.installEventFilter(self)

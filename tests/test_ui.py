@@ -1276,7 +1276,7 @@ class DesktopTests(unittest.TestCase):
         self.app.processEvents()
         motion = w.storage.scroll.motion
 
-        def wheel(y, pixel=0):
+        def wheel(y, pixel=0, *, target=None):
             event = QWheelEvent(
                 QPointF(10, 10),
                 QPointF(10, 10),
@@ -1287,7 +1287,7 @@ class DesktopTests(unittest.TestCase):
                 Qt.ScrollPhase.NoScrollPhase,
                 False,
             )
-            self.app.sendEvent(view.viewport(), event)
+            self.app.sendEvent(target if target is not None else view.viewport(), event)
 
         with patch.object(w, "animate_controls", return_value=True):
             wheel(-120)
@@ -1301,6 +1301,23 @@ class DesktopTests(unittest.TestCase):
             self.assertLess(motion.endValue(), value)
             wheel(-120, -4)
             self.assertEqual(motion.state(), motion.State.Stopped)
+
+            # Direct scrollbar input must win even while a list notch is easing.
+            bar = view.verticalScrollBar()
+            for action in ("page", "wheel"):
+                with self.subTest(action=action):
+                    bar.setValue(bar.maximum() // 2)
+                    wheel(-120)
+                    motion.setCurrentTime(50)
+                    self.assertEqual(motion.state(), motion.State.Running)
+                    before = bar.value()
+                    if action == "page":
+                        bar.triggerAction(bar.SliderAction.SliderPageStepAdd)
+                        self.assertGreater(bar.value(), before)
+                    else:
+                        wheel(120, target=bar)
+                        self.assertLess(bar.value(), before)
+                    self.assertEqual(motion.state(), motion.State.Stopped)
         w.reduced.setChecked(True)
         wheel(-120)
         self.assertEqual(motion.state(), motion.State.Stopped)
