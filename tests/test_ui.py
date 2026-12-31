@@ -468,6 +468,8 @@ class DesktopTests(unittest.TestCase):
 
     def respond_to_prompt(self, trigger, action, *, key=None):
         observed = []
+        timeout = QTimer()
+        timeout.setSingleShot(True)
 
         def answer():
             prompt = self.app.activeModalWidget()
@@ -485,17 +487,20 @@ class DesktopTests(unittest.TestCase):
                     prompt.buttonRole(button) if button else None,
                 )
             )
+            # Qt animates the Escape button on macOS. Let the modal event loop
+            # finish that click, but fail and unblock CI if the dialog sticks.
+            timeout.timeout.connect(prompt.reject)
+            timeout.start(2000)
             if key is not None:
                 QTest.keyClick(prompt, key)
             elif button:
                 button.click()
-            if prompt.isVisible():
-                observed.append("The dialog did not close")
-                prompt.reject()
 
         QTimer.singleShot(0, answer)
         trigger()
         self.assertEqual(len(observed), 1)
+        self.assertTrue(timeout.isActive(), f"{action} did not close with {key}")
+        timeout.stop()
         message, details, fmt, safe_default, safe_escape, role = observed[0]
         self.assertTrue(safe_default)
         self.assertTrue(safe_escape)
