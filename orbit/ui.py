@@ -1184,6 +1184,24 @@ class Orbit(QMainWindow):
         self.go("Mirror")
         self.say("Cleared the widget preview and requested all Orbit sessions to stop.")
 
+    def confirm_action(self, action, message, details, *, destructive=False):
+        prompt = QMessageBox(self)
+        prompt.setWindowTitle(action)
+        prompt.setIcon(QMessageBox.Icon.Warning if destructive else QMessageBox.Icon.Question)
+        # Device labels, filenames and folders must be displayed literally.
+        prompt.setTextFormat(Qt.TextFormat.PlainText)
+        prompt.setText(message)
+        prompt.setInformativeText(details)
+        cancel = prompt.addButton(QMessageBox.StandardButton.Cancel)
+        role = QMessageBox.ButtonRole
+        proceed = prompt.addButton(action, role.DestructiveRole if destructive else role.AcceptRole)
+        prompt.setDefaultButton(cancel)
+        prompt.setEscapeButton(cancel)
+        prompt.exec()
+        confirmed = prompt.clickedButton() is proceed
+        prompt.deleteLater()
+        return confirmed
+
     def closeEvent(self, event):
         if self.closing:
             event.accept()
@@ -1194,11 +1212,12 @@ class Orbit(QMainWindow):
             or not self.storage.transfer.isHidden()
             or self.replay.exporting
             or (self.storage.creator and self.storage.creator.plan)
-        ) and QMessageBox.question(
-            self,
-            "Quit Orbit",
-            "End all sessions and quit? Active transfers, recordings or exports may be incomplete.",
-        ) != QMessageBox.StandardButton.Yes:
+        ) and not self.confirm_action(
+            "Quit",
+            "End all sessions and quit Orbit?",
+            "Active transfers, recordings or exports may be incomplete.",
+            destructive=True,
+        ):
             event.ignore()
             return
         self.shutdown()

@@ -21,7 +21,7 @@ from PyQt6.QtCore import (
     pyqtSignal,
 )
 from PyQt6.QtGui import QDesktopServices, QImageReader
-from PyQt6.QtWidgets import QFileDialog, QListView, QMessageBox, QProgressBar
+from PyQt6.QtWidgets import QFileDialog, QListView, QProgressBar
 
 from .media import reserve_capture
 from .recorder import Recorder
@@ -353,17 +353,14 @@ class Storage(QObject):
             self.w.say("An entry with that name exists. Rename the local file first.", True)
             return
         destination = str(self.path / name)
-        if (
-            QMessageBox.question(
-                self.w,
-                "Upload",
-                f"Send {name} to {d.model} at {self.path}? A same-name file will be replaced.",
-            )
-            != QMessageBox.StandardButton.Yes
+        if not self.w.confirm_action(
+            "Upload",
+            f"Upload {name}?\n{self.w.picker.currentText()} → {self.path}",
+            "A file with the same name will be replaced.",
         ):
             self.w.say("Upload cancelled.")
             return
-        if token != self.generation:
+        if token != self.generation or d != self.w.device or self.w.closing:
             self.w.say("The folder changed. Choose the upload destination again.", True)
             return
 

@@ -466,6 +466,96 @@ class DesktopTests(unittest.TestCase):
             self.assertEqual(w.status.objectName(), "error")
             self.assertFalse(w.connecting)
 
+    def respond_to_prompt(self, trigger, action, *, key=None):
+        observed = []
+
+        def answer():
+            prompt = self.app.activeModalWidget()
+            if not isinstance(prompt, QMessageBox):
+                return
+            cancel = prompt.button(QMessageBox.StandardButton.Cancel)
+            button = next((b for b in prompt.buttons() if b.text() == action), None)
+            observed.append(
+                (
+                    prompt.text(),
+                    prompt.informativeText(),
+                    prompt.textFormat(),
+                    cancel is not None and prompt.defaultButton() is cancel,
+                    cancel is not None and prompt.escapeButton() is cancel,
+                    prompt.buttonRole(button) if button else None,
+                )
+            )
+            if key is not None:
+                QTest.keyClick(prompt, key)
+            elif button:
+                button.click()
+            if prompt.isVisible():
+                observed.append("The dialog did not close")
+                prompt.reject()
+
+        QTimer.singleShot(0, answer)
+        trigger()
+        self.assertEqual(len(observed), 1)
+        message, details, fmt, safe_default, safe_escape, role = observed[0]
+        self.assertTrue(safe_default)
+        self.assertTrue(safe_escape)
+        self.assertIsNotNone(role)
+        return message, details, fmt, role
+
+    def test_upload_needs_explicit_choice_and_identifies_destination(self):
+        w = self.window
+        self.connect(b"sim-one device model:Phone\nsim-two device model:Phone")
+        files = w.storage
+        files.loaded = True
+        file = Path(self.config.name) / "notes & tips.txt"
+        file.write_bytes(b"example")
+
+        def upload():
+            files.upload(w.device, str(file))
+
+        with patch.object(w, "job") as job:
+            for key in (Qt.Key.Key_Return, Qt.Key.Key_Escape):
+                message, details, fmt, _ = self.respond_to_prompt(upload, "Upload", key=key)
+                job.assert_not_called()
+                self.assertIn(file.name, message)
+                self.assertIn(w.picker.currentText(), message)
+                self.assertIn("/sdcard", message)
+                self.assertIn("replace", details)
+                self.assertEqual(fmt, Qt.TextFormat.PlainText)
+            self.respond_to_prompt(upload, "Upload")
+            self.assertEqual(
+                job.call_args.args[1], ["-s", "sim-one", "push", str(file), "/sdcard/" + file.name]
+            )
+
+    def test_switching_phones_during_upload_confirmation_cancels_send(self):
+        w = self.window
+        self.connect(b"first device model:Phone\nsecond device model:Phone")
+        w.storage.loaded = True
+        file = Path(self.config.name) / "another.txt"
+        file.write_bytes(b"example")
+
+        def switch_phone(*args):
+            w.picker.setCurrentIndex(1)
+            return True
+
+        with patch.object(w, "job") as job, patch.object(w, "confirm_action", switch_phone):
+            self.assertFalse(w.storage.upload(w.device, str(file)))
+            job.assert_not_called()
+        self.assertEqual(w.device.serial, "second")
+
+    def test_quit_during_transfer_requires_explicit_confirmation(self):
+        w = self.window
+        w.show()
+        w.storage.transfer.show()
+        for key in (Qt.Key.Key_Return, Qt.Key.Key_Escape):
+            _, details, _, role = self.respond_to_prompt(w.close, "Quit", key=key)
+            self.assertIn("transfers", details)
+            self.assertEqual(role, QMessageBox.ButtonRole.DestructiveRole)
+            self.assertFalse(w.closing)
+            self.assertTrue(w.isVisible())
+        self.respond_to_prompt(w.close, "Quit")
+        self.assertTrue(w.closing)
+
     def test_drop_never_moves_source_and_cancel_rejects_drop(self):
         self.connect(b"demo device")
         w = self.window
@@ -488,15 +578,15 @@ class DesktopTests(unittest.TestCase):
             files.items.dropEvent(event)
             return event
 
-        with patch.object(w, "job") as job, patch("orbit.storage.QMessageBox.question") as ask:
-            ask.return_value = QMessageBox.StandardButton.No
+        with patch.object(w, "job") as job, patch.object(w, "confirm_action") as ask:
+            ask.return_value = False
             self.assertFalse(drop().isAccepted())
             self.assertFalse(drop(Qt.DropAction.MoveAction).isAccepted())
             mime.setUrls([url, url])
             self.assertFalse(drop().isAccepted())
             job.assert_not_called()
             mime.setUrls([url])
-            ask.return_value = QMessageBox.StandardButton.Yes
+            ask.return_value = True
             files.listing.replace([(False, file.name)])
             self.assertFalse(drop().isAccepted())
             job.assert_not_called()
@@ -1814,21 +1904,17 @@ class DesktopTests(unittest.TestCase):
             self.assertFalse(r.phase)
 
     def confirm_discard(self, button, accept):
-        observed = []
-
-        def answer():
-            prompt = self.app.activeModalWidget()
-            if isinstance(prompt, QMessageBox):
-                cancel = prompt.button(QMessageBox.StandardButton.Cancel)
-                observed.append((prompt.windowTitle(), prompt.defaultButton() is cancel))
-                if accept:
-                    next(b for b in prompt.buttons() if b.text() == "Discard").click()
-                else:
-                    prompt.reject()
-
-        QTimer.singleShot(0, answer)
-        button.click()
-        self.assertEqual(observed, [("Discard recording?", True)])
+        # macOS omits message box titles. Check the warning users actually see.
+        r = self.window.storage.recorder
+        name = r.base.name
+        studio = bool(r.creator and r.creator.plan.studio)
+        message, details, _, role = self.respond_to_prompt(
+            button.click, "Discard", key=None if accept else Qt.Key.Key_Return
+        )
+        self.assertEqual(message, f"Permanently delete {name} and all its segments?")
+        self.assertIn("won’t close the mirror", details)
+        self.assertEqual("PC inputs and edits" in details, studio)
+        self.assertEqual(role, QMessageBox.ButtonRole.DestructiveRole)
 
     def test_discard_confirmation_covers_all_parts_but_keeps_mirror_and_other_files(self):
         w = self.window
