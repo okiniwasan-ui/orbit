@@ -21,11 +21,11 @@ from PyQt6.QtCore import (
     pyqtSignal,
 )
 from PyQt6.QtGui import QDesktopServices, QImageReader
-from PyQt6.QtWidgets import QFileDialog, QListView, QProgressBar
+from PyQt6.QtWidgets import QFileDialog, QProgressBar
 
 from .media import reserve_capture
 from .recorder import Recorder
-from .style import PathLink, WheelScroll, button, glyph, label, list_hint
+from .style import ActionList, PathLink, WheelScroll, button, glyph, label, list_hint
 
 ROOT = PurePosixPath("/sdcard")
 DATA = Qt.ItemDataRole.UserRole
@@ -95,16 +95,7 @@ class FileList(QStringListModel):
         return super().data(index, role)
 
 
-class DropList(QListView):
-    def keyPressEvent(self, event):
-        # Keep plain Return consistent even on platforms with other activation shortcuts.
-        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and not event.modifiers():
-            if self.currentIndex().isValid() and not event.isAutoRepeat():
-                self.activated.emit(self.currentIndex())
-            event.accept()
-            return
-        super().keyPressEvent(event)
-
+class DropList(ActionList):
     @staticmethod
     def local_file(event):
         urls = event.mimeData().urls()
@@ -220,7 +211,6 @@ class Storage(QObject):
         self.items = DropList()
         self.listing = FileList(self.items)
         self.items.setModel(self.listing)
-        self.items.setEditTriggers(QListView.EditTrigger.NoEditTriggers)
         self.items.setUniformItemSizes(True)
         self.items.setAccessibleName("Shared storage")
         self.hint = list_hint(self.items, "Files")
@@ -236,7 +226,7 @@ class Storage(QObject):
         layout.addWidget(self.transfer)
         self.download_btn = self.w.needs_device("Download", self.download)
         self.upload_btn = self.w.needs_device("Upload file", self.upload, True)
-        self.items.selectionModel().currentChanged.connect(self.update_actions)
+        self.items.selectionModel().selectionChanged.connect(self.update_actions)
         row(
             layout,
             label("Enter or double-click to open. Drop a file to upload.", "caption", True),
@@ -255,7 +245,7 @@ class Storage(QObject):
         busy = self.recorder.phase
         self.record_btn.setEnabled(bool(self.w.device and self.w.device.ready and not busy))
         available = self.loaded and self.transfer.isHidden()
-        item = self.items.currentIndex().data(DATA)
+        item = self.items.selected_index().data(DATA)
         self.upload_btn.setEnabled(available)
         self.download_btn.setEnabled(bool(available and item and not item[0]))
 
@@ -373,7 +363,7 @@ class Storage(QObject):
         return True
 
     def download(self, d):
-        item = self.items.currentIndex().data(DATA)
+        item = self.items.selected_index().data(DATA)
         if not self.transfer.isHidden() or not item or item[0]:
             self.w.say("Select a file and wait for any active transfer to finish.", True)
             return

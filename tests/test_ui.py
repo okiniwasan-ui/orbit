@@ -12,6 +12,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtCore import (
     QBuffer,
+    QEvent,
     QIODevice,
     QMimeData,
     QPoint,
@@ -23,7 +24,7 @@ from PyQt6.QtCore import (
     QTimer,
     QUrl,
 )
-from PyQt6.QtGui import QDropEvent, QImage, QWheelEvent
+from PyQt6.QtGui import QDropEvent, QImage, QKeyEvent, QWheelEvent
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QListWidget, QMessageBox, QPushButton
 
@@ -1130,6 +1131,60 @@ class DesktopTests(unittest.TestCase):
         w.shutdown()
         self.assertFalse(r.retiring)
         self.assertFalse(root.exists())
+
+    def test_app_actions_require_selection_and_held_enter_launches_once(self):
+        self.connect(b"demo device")
+        w = self.window
+        apps = w.apps
+        apps.listed = {"org.demo": "Demo"}
+        apps.render()
+        view = apps.items
+        view.setCurrentIndex(apps.results.index(0, 0))
+        self.assertTrue(apps.open.isEnabled())
+        view.clearSelection()
+        self.assertTrue(view.currentIndex().isValid())
+        for button in (apps.open, apps.star, apps.shortcut):
+            self.assertFalse(button.isEnabled())
+        with patch.object(w, "launch") as launch:
+            apps.launch(w.device)
+            launch.assert_not_called()
+            # Focus alone must not become a selection after reloading the list.
+            apps.render()
+            self.assertFalse(view.selectedIndexes())
+            view.setCurrentIndex(apps.results.index(0, 0))
+            view.clearSelection()
+            QTest.keyClick(view, Qt.Key.Key_Return)
+            for _ in range(3):
+                repeat = QKeyEvent(
+                    QEvent.Type.KeyPress,
+                    Qt.Key.Key_Return,
+                    Qt.KeyboardModifier.NoModifier,
+                    "\r",
+                    True,
+                )
+                self.app.sendEvent(view, repeat)
+            launch.assert_called_once()
+            self.assertIn("--start-app=org.demo", launch.call_args.args[2])
+            self.assertTrue(apps.open.isEnabled())
+            QTest.keyClick(view, Qt.Key.Key_Enter, Qt.KeyboardModifier.KeypadModifier)
+            self.assertEqual(launch.call_count, 2)
+
+    def test_download_requires_selection_but_enter_activates_focused_file(self):
+        self.connect(b"demo device")
+        w = self.window
+        files = w.storage
+        files.loaded = True
+        files.listing.replace([(False, "demo.txt")])
+        files.items.setCurrentIndex(files.listing.index(0, 0))
+        self.assertTrue(files.download_btn.isEnabled())
+        files.items.clearSelection()
+        self.assertFalse(files.download_btn.isEnabled())
+        with patch("orbit.storage.QFileDialog.getSaveFileName", return_value=("", "")) as save:
+            files.download(w.device)
+            save.assert_not_called()
+            QTest.keyClick(files.items, Qt.Key.Key_Return)
+            save.assert_called_once_with(w, "Download file", "demo.txt")
+            self.assertTrue(files.download_btn.isEnabled())
 
     def test_live_filter_and_favorite_keep_package_identity(self):
         w = self.window

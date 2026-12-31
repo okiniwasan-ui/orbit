@@ -3,6 +3,7 @@ from html import escape
 from PyQt6.QtCore import (
     QEasingCurve,
     QEvent,
+    QModelIndex,
     QObject,
     QPointF,
     QPropertyAnimation,
@@ -23,6 +24,7 @@ from PyQt6.QtWidgets import (
     QApplication,
     QCheckBox,
     QLabel,
+    QListView,
     QPushButton,
     QVBoxLayout,
     QWidget,
@@ -260,6 +262,35 @@ def illustrated(name, size=32):
     icon.setPixmap(glyph(name, "#b3b5ff", scale=2).pixmap(QSize(size, size), 2.0))
     icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
     return icon
+
+
+class ActionList(QListView):
+    """Use the selected row for buttons and the focused row for explicit activation."""
+
+    def __init__(self):
+        super().__init__()
+        self.setEditTriggers(self.EditTrigger.NoEditTriggers)
+        self.activated.connect(self.setCurrentIndex)
+
+    def selected_index(self):
+        # Qt keeps a current index after deselection and can set one on Tab.
+        selected = self.selectedIndexes()
+        return selected[0] if selected else QModelIndex()
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            if event.isAutoRepeat():
+                event.accept()
+                return
+            if event.modifiers() in (
+                Qt.KeyboardModifier.NoModifier,
+                Qt.KeyboardModifier.KeypadModifier,
+            ):
+                if self.currentIndex().isValid():
+                    self.activated.emit(self.currentIndex())
+                event.accept()
+                return
+        super().keyPressEvent(event)
 
 
 def list_hint(view, name):

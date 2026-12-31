@@ -9,10 +9,10 @@ from pathlib import Path
 
 from PyQt6.QtCore import QModelIndex, QSize, QSortFilterProxyModel, QStandardPaths, Qt
 from PyQt6.QtGui import QColor, QStandardItem, QStandardItemModel
-from PyQt6.QtWidgets import QLineEdit, QListView, QStyle, QStyledItemDelegate, QStyleOptionViewItem
+from PyQt6.QtWidgets import QLineEdit, QStyle, QStyledItemDelegate, QStyleOptionViewItem
 
 from .core import mirror_args, saved_mapping
-from .style import WheelScroll, label, list_hint
+from .style import ActionList, WheelScroll, label, list_hint
 
 FAVORITE_ORDER = Qt.ItemDataRole.UserRole + 3
 PACKAGE = r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+"
@@ -138,12 +138,11 @@ class Apps:
         self.matches.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.reload = self.w.needs_device("Reload", self.refresh)
         row(layout, self.search, self.matches, self.reload)
-        self.items = QListView()
+        self.items = ActionList()
         self.items.setUniformItemSizes(True)
         self.items.setItemDelegate(AppRow(self.items))
         self.items.setAccessibleName("Installed apps")
         self.hint = list_hint(self.items, "Apps")
-        self.items.setEditTriggers(QListView.EditTrigger.NoEditTriggers)
         self.source = QStandardItemModel(self.items)
         self.results = QSortFilterProxyModel(self.items)
         self.results.setSourceModel(self.source)
@@ -160,13 +159,13 @@ class Apps:
         self.shortcut.setToolTip("Create a desktop shortcut for the selected phone")
         self.open.setToolTip("Some apps do not support secondary displays")
         row(layout, self.star, self.shortcut, None, self.open)
-        self.items.selectionModel().currentChanged.connect(self.update_actions)
+        self.items.selectionModel().selectionChanged.connect(self.update_actions)
 
     def update_actions(self):
         d = self.w.device
         self.reload.setEnabled(bool(d and d.ready and not self.loading))
         self.reload.setText("Loading…" if self.loading else "Reload")
-        pkg = self.items.currentIndex().data(Qt.ItemDataRole.UserRole)
+        pkg = self.items.selected_index().data(Qt.ItemDataRole.UserRole)
         active = bool(d and d.ready and pkg)
         for btn in (self.star, self.shortcut, self.open):
             btn.setEnabled(active)
@@ -240,7 +239,7 @@ class Apps:
         item.setData(rank - len(self.listed) if favorite else rank, FAVORITE_ORDER)
 
     def render(self):
-        previous = self.items.currentIndex().data(Qt.ItemDataRole.UserRole)
+        previous = self.items.selected_index().data(Qt.ItemDataRole.UserRole)
         self.source.clear()
         if not self.w.device:
             return
@@ -263,7 +262,7 @@ class Apps:
         self.show_count()
 
     def selected(self):
-        if package := self.items.currentIndex().data(Qt.ItemDataRole.UserRole):
+        if package := self.items.selected_index().data(Qt.ItemDataRole.UserRole):
             return package
         self.w.say("Select an app first.", True)
 
@@ -288,11 +287,11 @@ class Apps:
                 favorites.append(package)
             self.w.settings.setValue("favorites", json.dumps(self.favorites))
             self.scroll.motion.stop()
-            index = self.results.mapToSource(self.items.currentIndex())
+            index = self.results.mapToSource(self.items.selected_index())
             self.mark_favorite(
                 self.source.itemFromIndex(index), package, package in favorites, index.row()
             )
-            self.items.scrollTo(self.items.currentIndex())
+            self.items.scrollTo(self.items.selected_index())
             self.update_actions()
             action = "Added to favorites" if package in favorites else "Removed from favorites"
             self.w.say(f"{action} · {self.listed[package]}")
