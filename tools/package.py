@@ -1,5 +1,6 @@
 """Freeze Orbit for this machine, render every page, and archive the app."""
 
+import errno
 import os
 import platform
 import plistlib
@@ -7,10 +8,9 @@ import shutil
 import subprocess
 import sys
 import sysconfig
+import time
 from importlib import metadata
 from pathlib import Path
-
-from vendor import bundle_tools
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -94,6 +94,19 @@ def windows_installer():
             raise RuntimeError("Desktop opt-out must keep only the Start menu shortcut")
 
 
+def detach_image(mount):
+    # The smoke test can exit before macOS releases the mounted app.
+    # Retry EBUSY briefly without forcing an unmount or hiding other errors.
+    for attempt in range(4):
+        try:
+            subprocess.run(["hdiutil", "detach", mount], check=True, timeout=60)
+            return
+        except subprocess.CalledProcessError as exc:
+            if exc.returncode != errno.EBUSY or attempt == 3:
+                raise
+            time.sleep(2**attempt)
+
+
 def macos_image(bundle):
     # macOS attributes an external capture helper's permission request to the app.
     plist = bundle / "Contents/Info.plist"
@@ -136,10 +149,12 @@ def macos_image(bundle):
         subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
         subprocess.run([app / "Contents/MacOS/Orbit", "--smoke-test"], check=True, timeout=60)
     finally:
-        subprocess.run(["hdiutil", "detach", mount], check=True, timeout=60)
+        detach_image(mount)
 
 
 def build():
+    from vendor import bundle_tools
+
     os.chdir(ROOT)
     system = platform.system()
     dist = ROOT / "dist"
