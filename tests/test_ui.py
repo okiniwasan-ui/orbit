@@ -1,4 +1,6 @@
+import errno
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -40,7 +42,14 @@ class DesktopTests(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
-        cls.config.cleanup()
+        try:
+            cls.config.cleanup()
+        except OSError as exc:
+            # macOS CI saw a late file between the directory scan and rmdir.
+            # Rescan only this test directory once. Persistent errors still fail.
+            if exc.errno != errno.ENOTEMPTY or exc.filename != cls.config.name:
+                raise
+            shutil.rmtree(cls.config.name)
 
     def setUp(self):
         settings = QSettings(self.config.name + "/prefs.ini", QSettings.Format.IniFormat)
@@ -51,6 +60,9 @@ class DesktopTests(unittest.TestCase):
         ):
             self.window = Orbit()
         self.window.timer.stop()
+        # Cleanups run in reverse order. Flush deferred preference writes
+        # after shutdown and close, before the shared test folder is removed.
+        self.addCleanup(settings.sync)
         self.addCleanup(self.window.close)
         # A failed assertion can leave a simulated transfer or recording active.
         # Avoid blocking the test runner on an invisible quit confirmation.
