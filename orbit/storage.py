@@ -12,6 +12,7 @@ from PyQt6.QtCore import (
     QDataStream,
     QIODevice,
     QObject,
+    QPoint,
     QSaveFile,
     QStandardPaths,
     QStringListModel,
@@ -69,8 +70,17 @@ class FileList(QStringListModel):
     def replace(self, rows):
         # parse_listing places directories first. Let Qt handle row lookup
         # and layout without a Python callback for each offscreen entry.
-        self.folder_count = sum(directory for directory, _ in rows)
-        self.setStringList([name for _, name in rows])
+        folders = sum(directory for directory, _ in rows)
+        names = [name for _, name in rows]
+        if (
+            folders == self.folder_count
+            and len(names) == self.rowCount()
+            and names == self.stringList()
+        ):
+            return False
+        self.folder_count = folders
+        self.setStringList(names)
+        return True
 
     def flags(self, index):
         if not index.isValid():
@@ -261,34 +271,39 @@ class Storage(QObject):
 
     def up(self, d):
         if self.path != ROOT:
-            self.path = self.path.parent
-        self.reload(d)
+            self.reload(d, folder=self.path.parent)
 
     def open_item(self, item):
+        if not self.loaded or not item.isValid():
+            return
         folder, name = item.data(DATA)
         if folder:
-            self.path /= name
-            self.reload(self.w.device)
+            self.reload(self.w.device, folder=self.path / name)
         else:
             self.download(self.w.device)
 
-    def reload(self, device, *, announce=True):
+    def reload(self, device, *, announce=True, folder=None):
         if self.loading:
             return
         self.generation += 1
         token = self.generation
-        self.listing.replace([])
+        # Keep the same folder scrollable while ADB responds. No actions on
+        # these rows are allowed until the new listing has been checked.
         self.loaded = False
         self.loading = True
+        if folder is not None and folder != self.path:
+            self.path = folder
+            self.listing.replace([])
         self.breadcrumb.setText(str(self.path))
 
-        self.hint("Loading files…")
+        self.hint("" if self.listing.rowCount() else "Loading files…")
         self.update_actions()
 
         def display(ok, out, err):
             if token != self.generation:
                 return
             if not ok:
+                self.listing.replace([])
                 self.loading = False
                 self.update_actions()
                 self.hint("Could not open this folder. Go up or reload.")
@@ -304,7 +319,17 @@ class Storage(QObject):
         # A device switch can also happen after ADB finishes, while sorting.
         if token != self.generation or self.w.closing:
             return
-        self.listing.replace(rows)
+        bar = self.items.verticalScrollBar()
+        position = bar.value() if self.listing.rowCount() else 0
+        first = self.items.indexAt(QPoint(0, 0))
+        anchor = first.data(DATA)
+        offset = self.items.visualRect(first).top()
+        if self.listing.replace(rows):
+            self.scroll.motion.stop()
+            if position and anchor in rows:
+                index = self.listing.index(rows.index(anchor), 0)
+                position = bar.value() + self.items.visualRect(index).top() - offset
+            bar.setValue(position)
         self.loading = False
         self.loaded = True
         self.hint("" if rows else "This folder is empty.")
@@ -364,7 +389,7 @@ class Storage(QObject):
 
     def download(self, d):
         item = self.items.selected_index().data(DATA)
-        if not self.transfer.isHidden() or not item or item[0]:
+        if not self.loaded or not self.transfer.isHidden() or not item or item[0]:
             self.w.say("Select a file and wait for any active transfer to finish.", True)
             return
         token = self.generation

@@ -884,6 +884,99 @@ class DesktopTests(unittest.TestCase):
             self.assertTrue(files.loaded)
             self.assertTrue(files.up_btn.isEnabled())
 
+    def test_files_tab_refresh_keeps_position_and_blocks_stale_actions(self):
+        self.connect(b"demo device")
+        w = self.window
+        w.show()
+        files = w.storage
+        data = b"dPictures\0" + b"".join(f"fPhoto{i:03}.jpg\0".encode() for i in range(200))
+        with (
+            patch.object(w, "job") as job,
+            patch("orbit.storage.QFileDialog.getSaveFileName") as save,
+        ):
+            w.go("Files")
+            job.call_args.args[2](True, data, "")
+            self.finish_local_jobs()
+            files.items.setCurrentIndex(files.listing.index(90, 0))
+            bar = files.items.verticalScrollBar()
+            position = bar.value()
+            self.assertGreater(position, 0)
+            reset = Mock()
+            files.listing.modelReset.connect(reset)
+            w.go("Mirror")
+            w.go("Files")
+            self.app.processEvents()
+            self.assertTrue(files.loading)
+            self.assertEqual(files.listing.rowCount(), 201)
+            self.assertFalse(files.upload_btn.isEnabled())
+            self.assertFalse(files.download_btn.isEnabled())
+            QTest.keyClick(files.items, Qt.Key.Key_Return)
+            save.assert_not_called()
+            files.open_item(files.listing.index(0, 0))
+            self.assertEqual(str(files.path), "/sdcard")
+            self.assertEqual(job.call_count, 2)
+            job.call_args.args[2](True, data, "")
+            self.finish_local_jobs()
+            reset.assert_not_called()
+            self.assertEqual(bar.value(), position)
+            self.assertEqual(files.items.selected_index().data(), "Photo089.jpg")
+            self.assertTrue(files.download_btn.isEnabled())
+
+    def test_files_refresh_tracks_visible_name_and_clears_changed_or_failed_selection(self):
+        self.connect(b"demo device")
+        w = self.window
+        w.show()
+        files = w.storage
+        data = b"".join(f"fPhoto{i:03}.jpg\0".encode() for i in range(200))
+        with patch.object(w, "job") as job:
+            w.go("Files")
+            job.call_args.args[2](True, data, "")
+            self.finish_local_jobs()
+            files.items.setCurrentIndex(files.listing.index(2, 0))
+            files.reload_btn.click()
+            files.items.verticalScrollBar().setValue(1234)
+            point = QPoint(10, 0)
+            first = files.items.indexAt(point)
+            self.assertTrue(first.isValid())
+            name, top = first.data(), files.items.visualRect(first).top()
+            job.call_args.args[2](True, b"dNew\0" + data, "")
+            self.finish_local_jobs()
+            visible = files.items.indexAt(point)
+            self.assertEqual(visible.data(), name)
+            self.assertEqual(files.items.visualRect(visible).top(), top)
+            self.assertFalse(files.items.selected_index().isValid())
+            self.assertFalse(files.download_btn.isEnabled())
+            files.reload_btn.click()
+            job.call_args.args[2](False, b"", "Access denied")
+            self.assertEqual(files.listing.rowCount(), 0)
+            self.assertFalse(files.upload_btn.isEnabled())
+
+    def test_refresh_clears_old_files_on_type_change_and_phone_switch(self):
+        self.connect(b"a device\nb device")
+        w = self.window
+        files = w.storage
+        with patch.object(w, "job") as job:
+            w.go("Files")
+            job.call_args.args[2](True, b"fPhotos\0", "")
+            self.finish_local_jobs()
+            files.items.setCurrentIndex(files.listing.index(0, 0))
+            self.assertTrue(files.download_btn.isEnabled())
+            files.reload_btn.click()
+            job.call_args.args[2](True, b"dPhotos\0", "")
+            self.finish_local_jobs()
+            self.assertFalse(files.download_btn.isEnabled())
+            self.assertEqual(
+                files.listing.index(0, 0).data(Qt.ItemDataRole.UserRole), (True, "Photos")
+            )
+            files.reload_btn.click()
+            old = job.call_args.args[2]
+            w.picker.setCurrentIndex(1)
+            self.assertEqual(files.listing.rowCount(), 0)
+            old(True, b"fprivate.txt\0", "")
+            job.call_args.args[2](True, b"fsecond.txt\0", "")
+            self.finish_local_jobs()
+            self.assertEqual(files.listing.stringList(), ["second.txt"])
+
     def test_reload_during_save_dialog_cancels_download(self):
         self.connect(b"demo device")
         w = self.window

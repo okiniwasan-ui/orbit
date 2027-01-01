@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Files** keeps your place when you return from another tab. You can scroll while the folder refreshes. Upload and download stay disabled until it finishes, and a changed listing clears the selection.
 - **Apps** keeps your place when Reload finishes, even if you scrolled away from the selected app. Orbit skips rebuilding unchanged lists.
 - **Apps** opens one window per Enter press, even if you hold the key down. Clearing the selection in **Apps** or **Files** now disables actions for that row.
 - **Apps** and **Files** stop scrolling immediately when you take over with the scrollbar, so the list stays where you put it.
