@@ -33,43 +33,55 @@ def app_args(package):
     return ["--new-display=1024x768", "--flex-display", "--keep-active", "--start-app=" + package]
 
 
-def shortcut(serial, package, platform, launcher=None, *, software=False, scrcpy=None):
+def _shortcut_token(value, platform):
+    if any(c in value for c in "\r\n\0"):
+        raise ValueError("Invalid path for an Orbit shortcut.")
+    if platform == "win32":
+        if '"' in value:
+            raise ValueError("Invalid Windows shortcut path.")
+        return '"' + value.replace("%", "%%") + '"'
+    elif platform == "darwin":
+        return shlex.quote(value)
+    else:
+        # Escape shell-reserved characters, then Desktop Entry string escapes.
+        return (
+            '"'
+            + re.sub(r'([\\`"$])', r"\\\1", value).replace("\\", "\\\\").replace("%", "%%")
+            + '"'
+        )
+
+
+def shortcut(serial, package, platform, launcher=None, *, software=False, scrcpy=None, adb=None):
     # Write only literal, allowlisted tokens. Never include arbitrary app labels.
     if not re.fullmatch(r"[A-Za-z0-9.:_-]+", serial):
         raise ValueError("This device identifier cannot be used in a desktop shortcut.")
     flags = ["--serial=" + serial, *app_args(package), "--no-audio", "--no-clipboard-autosync"]
-    program = "scrcpy"
     if launcher:
         flags = ["--launch-app", serial, package]
     elif software:
         flags.append("--hwdec=disabled")
     executable = launcher or scrcpy
     if executable:
-        if any(c in executable for c in "\r\n\0"):
-            raise ValueError("Invalid path for an Orbit shortcut.")
-        if platform == "win32":
-            if '"' in executable:
-                raise ValueError("Invalid Windows shortcut path.")
-            program = '"' + executable.replace("%", "%%") + '"'
-        elif platform == "darwin":
-            program = shlex.quote(executable)
-        else:
-            # Escape shell-reserved characters, then Desktop Entry string escapes.
-            program = (
-                '"'
-                + re.sub(r'([\\`"$])', r"\\\1", executable).replace("\\", "\\\\").replace("%", "%%")
-                + '"'
-            )
+        program = _shortcut_token(executable, platform)
+    else:
+        program = "scrcpy"
+    # The packaged launcher reads current settings itself. Python shortcuts
+    # start scrcpy directly, so pass the same ADB path as the dashboard.
+    use_adb = adb and not launcher
     command = program + " " + " ".join(flags)
     if platform == "win32":
+        if use_adb:
+            command = "set " + _shortcut_token("ADB=" + adb, platform) + "\r\n" + command
         return ".cmd", "@echo off\r\nsetlocal DisableDelayedExpansion\r\n" + command + "\r\n"
     if platform == "darwin":
+        setup = "export ADB=" + _shortcut_token(adb, platform) + "\n" if use_adb else ""
         return (
             ".command",
-            '#!/bin/sh\nexport PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"\nexec '
-            + command
-            + "\n",
+            '#!/bin/sh\nexport PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"\n'
+            + setup + "exec " + command + "\n",
         )
+    if use_adb:
+        command = "/usr/bin/env " + _shortcut_token("ADB=" + adb, platform) + " " + command
     return ".desktop", (
         "[Desktop Entry]\nType=Application\nName=Orbit · "
         + package
@@ -332,6 +344,7 @@ class Apps:
                     launcher,
                     software=self.w.software.isChecked(),
                     scrcpy=self.w.tools["scrcpy"],
+                    adb=self.w.tools["adb"],
                 )
                 desktop = QStandardPaths.writableLocation(
                     QStandardPaths.StandardLocation.DesktopLocation
@@ -339,8 +352,17 @@ class Apps:
                 if not desktop or not Path(desktop).is_dir():
                     raise ValueError("Desktop folder unavailable.")
                 target = Path(desktop) / ("Orbit-" + package + ext)
-                with target.open("x", encoding="utf-8", newline="") as file:
-                    file.write(body)
+                try:
+                    with target.open("x", encoding="utf-8", newline="") as file:
+                        file.write(body)
+                except FileExistsError:
+                    regular = not target.is_symlink() and target.is_file()
+                    self.w.say(
+                        "Shortcut already exists. Move or rename it, then try again.",
+                        True,
+                        path=target if regular else target.parent,
+                    )
+                    return
                 target.chmod(0o700)
                 self.w.say(f"Created {target.name} on the desktop", path=target)
             except (OSError, ValueError) as exc:

@@ -179,6 +179,7 @@ class DesktopTests(unittest.TestCase):
         w = self.window
         self.connect(b"demo device")
         w.tools["scrcpy"] = "/example tools/scrcpy"
+        w.tools["adb"] = "/example tools/adb"
         w.software.click()
         a = w.apps
         a.listed = {"org.demo": "Demo"}
@@ -189,12 +190,39 @@ class DesktopTests(unittest.TestCase):
             link = next(Path(self.config.name).glob("Orbit-org.demo.*"))
             body = link.read_text(encoding="utf-8")
             self.assertIn(w.tools["scrcpy"], body)
+            self.assertIn(w.tools["adb"], body)
             self.assertIn("--hwdec=disabled", body)
             self.assertIn("--no-clipboard-autosync", body)
             w.software.click()
             a.shortcut.click()
             self.assertEqual(link.read_text(encoding="utf-8"), body)
             self.assertEqual(w.status.objectName(), "error")
+            self.assertIn("rename", w.status.text().lower())
+            self.assertEqual(w.result_path, link)
+            with patch.object(w.storage, "reveal") as reveal:
+                w.reveal_btn.click()
+                reveal.assert_called_once_with(link)
+
+    def test_recreating_a_shortcut_for_another_phone_keeps_the_original(self):
+        w = self.window
+        self.connect(b"first device\nsecond device")
+        a = w.apps
+        with tempfile.TemporaryDirectory() as desktop, patch(
+            "orbit.apps.QStandardPaths.writableLocation", return_value=desktop
+        ):
+            for phone in (0, 1):
+                w.picker.setCurrentIndex(phone)
+                a.listed = {"org.demo": "Demo"}
+                a.render()
+                a.items.setCurrentIndex(a.results.index(0, 0))
+                a.shortcut.click()
+            link = w.result_path
+            self.assertIn("--serial=first", link.read_text(encoding="utf-8"))
+            self.assertNotIn("second", w.status.text())
+            original = link.rename(link.with_stem("old"))
+            a.shortcut.click()
+            self.assertIn("--serial=second", link.read_text(encoding="utf-8"))
+            self.assertIn("--serial=first", original.read_text(encoding="utf-8"))
 
     def test_malformed_favorites_are_ignored_without_losing_valid_ones(self):
         w = self.window

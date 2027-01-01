@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Create shortcut** now lets you locate an existing shortcut before you rename or move it. New shortcuts from Python installations use the ADB and scrcpy paths selected at creation. Recreate old shortcuts to pick up those paths.
 - **Files** keeps your place when you return from another tab. You can scroll while the folder refreshes. Upload and download stay disabled until it finishes, and a changed listing clears the selection.
 - **Apps** keeps your place when Reload finishes, even if you scrolled away from the selected app. Orbit skips rebuilding unchanged lists.
 - **Apps** opens one window per Enter press, even if you hold the key down. Clearing the selection in **Apps** or **Files** now disables actions for that row.
