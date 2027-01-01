@@ -7,7 +7,7 @@ import shlex
 import sys
 from pathlib import Path
 
-from PyQt6.QtCore import QModelIndex, QSize, QSortFilterProxyModel, QStandardPaths, Qt
+from PyQt6.QtCore import QModelIndex, QPoint, QSize, QSortFilterProxyModel, QStandardPaths, Qt
 from PyQt6.QtGui import QColor, QStandardItem, QStandardItemModel
 from PyQt6.QtWidgets import QLineEdit, QStyle, QStyledItemDelegate, QStyleOptionViewItem
 
@@ -191,8 +191,12 @@ class Apps:
             if token != self.generation:
                 return
             self.loading = False
-            self.listed = parse_apps(out.decode(errors="replace")) if ok else {}
-            self.render()
+            listed = parse_apps(out.decode(errors="replace")) if ok else {}
+            if listed == self.listed:
+                self.show_count()
+            else:
+                self.listed = listed
+                self.render()
             if not ok:
                 self.w.say(err or "Could not load apps. Check scrcpy in Setup.", True)
             elif self.w.heading.text() == "Apps":
@@ -240,12 +244,20 @@ class Apps:
 
     def render(self):
         previous = self.items.selected_index().data(Qt.ItemDataRole.UserRole)
+        # The user may have scrolled away from the selection while Reload ran.
+        bar = self.items.verticalScrollBar()
+        position = bar.value()
+        first = self.items.indexAt(QPoint(0, 0))
+        anchor = first.data(Qt.ItemDataRole.UserRole)
+        offset = self.items.visualRect(first).top()
+        self.scroll.motion.stop()
         self.source.clear()
         if not self.w.device:
             return
         favorites = set(self.favorites.get(self.w.device.serial, []))
         rows = []
         selected = None
+        visible = None
         for package, name in sorted(self.listed.items(), key=lambda pair: pair[1].casefold()):
             item = QStandardItem()
             self.mark_favorite(item, package, package in favorites, len(rows))
@@ -255,10 +267,17 @@ class Apps:
             rows.append(item)
             if package == previous:
                 selected = item
+            if package == anchor:
+                visible = item
 
         self.source.invisibleRootItem().appendRows(rows)
         if selected is not None:
             self.items.setCurrentIndex(self.results.mapFromSource(selected.index()))
+        if position and visible is not None:
+            index = self.results.mapFromSource(visible.index())
+            if index.isValid():
+                position = bar.value() + self.items.visualRect(index).top() - offset
+        bar.setValue(position)
         self.show_count()
 
     def selected(self):

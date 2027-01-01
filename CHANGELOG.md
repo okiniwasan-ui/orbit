@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Apps** keeps your place when Reload finishes, even if you scrolled away from the selected app. Orbit skips rebuilding unchanged lists.
 - **Apps** opens one window per Enter press, even if you hold the key down. Clearing the selection in **Apps** or **Files** now disables actions for that row.
 - **Apps** and **Files** stop scrolling immediately when you take over with the scrollbar, so the list stays where you put it.
 - **Upload** and **Quit** now default to Cancel so pressing Enter won't send a file or interrupt active work. Upload shows the selected device as it appears in the device picker.

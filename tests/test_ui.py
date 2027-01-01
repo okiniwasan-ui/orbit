@@ -1256,6 +1256,65 @@ class DesktopTests(unittest.TestCase):
                 a.items.viewport().rect().contains(a.items.visualRect(a.items.currentIndex()))
             )
 
+    def test_unchanged_app_reload_keeps_rows_and_scroll_position(self):
+        w = self.window
+        self.connect(b"a device")
+        a = w.apps
+        data = [f"* Clock {i:03} org.clock{i}".encode() for i in range(100)]
+        w.show()
+        with patch.object(w, "job") as job:
+            w.go("Apps")
+            job.call_args.args[2](True, b"\n".join(data), "")
+            self.app.processEvents()
+            reset = Mock()
+            a.results.modelReset.connect(reset)
+            a.reload.click()
+            self.assertFalse(a.reload.isEnabled())
+            a.items.setCurrentIndex(a.results.index(2, 0))
+            bar = a.items.verticalScrollBar()
+            bar.setValue(1003)
+            job.call_args.args[2](True, b"\n".join(reversed(data)), "")
+            self.app.processEvents()
+            reset.assert_not_called()
+            self.assertEqual(bar.value(), 1003)
+            self.assertEqual(a.selected(), "org.clock2")
+            self.assertTrue(a.reload.isEnabled())
+
+    def test_changed_app_reload_keeps_visible_package_and_independent_selection(self):
+        w = self.window
+        self.connect(b"a device")
+        a = w.apps
+        data = b"\n".join(f"* Clock {i:03} org.clock{i}".encode() for i in range(100))
+        w.show()
+        with patch.object(w, "job") as job:
+            w.go("Apps")
+            job.call_args.args[2](True, data, "")
+            a.search.setText("clock")
+            self.app.processEvents()
+            a.items.setCurrentIndex(a.results.index(2, 0))
+            a.reload.click()
+            # Scroll while waiting. A new matching app sorts above the viewport.
+            a.items.verticalScrollBar().setValue(1003)
+            point = QPoint(10, 0)
+            first = a.items.indexAt(point)
+            name, top = first.data(), a.items.visualRect(first).top()
+            self.assertTrue(first.isValid())
+            job.call_args.args[2](True, data + b"\n* Alarm Clock org.alarm\n* Maps org.maps", "")
+            self.app.processEvents()
+            visible = a.items.indexAt(point)
+            self.assertEqual(visible.data(), name)
+            self.assertEqual(a.items.visualRect(visible).top(), top)
+            self.assertEqual(a.matches.text(), "101 of 102")
+            self.assertEqual(a.selected(), "org.clock2")
+
+            # Removing the selection must not transfer actions to its successor.
+            a.reload.click()
+            job.call_args.args[2](True, data.replace(b"* Clock 002 org.clock2", b""), "")
+            self.app.processEvents()
+            self.assertFalse(a.open.isEnabled())
+            self.assertFalse(a.shortcut.isEnabled())
+            self.assertEqual(a.items.indexAt(point).data(), name)
+
     def test_rapid_navigation_shares_app_request_until_device_changes(self):
         w = self.window
         self.connect(b"a device\nb device")
